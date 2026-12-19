@@ -81,6 +81,9 @@ jobs:
       - name: Run Strict TypeScript Compilation
         run: npm run typecheck
 
+      - name: Lint
+        run: npm run lint
+
       - name: Check Formatting
         run: npx prettier --check "src/**/*.ts" "tests/**/*.ts"
 

@@ -1,4 +1,4 @@
-import { AuditOutcome } from "@prisma/client";
+import { AuditOutcome, Prisma } from "@prisma/client";
 import { prisma } from "../../config/database.js";
 import { logger } from "../../config/logger.js";
 
@@ -12,18 +12,16 @@ export interface AuditEventParams {
   ipAddress?: string;
   userAgent?: string;
   correlationId?: string;
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  metadata?: Record<string, any>;
+  metadata?: Record<string, unknown>;
 }
 
 export class AuditService {
   /**
    * Sanitizes metadata to guarantee no passwords, raw tokens, or raw medical data are logged
    */
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private sanitizeMetadata(
-    meta?: Record<string, any>,
-  ): Record<string, any> | undefined {
+    meta?: Record<string, unknown>,
+  ): Record<string, unknown> | undefined {
     if (!meta) return undefined;
     const sanitized = { ...meta };
     const sensitiveKeys = [
@@ -67,7 +65,8 @@ export class AuditService {
             ? params.userAgent.substring(0, 500)
             : null,
           correlationId: params.correlationId || null,
-          metadata: sanitizedMeta || undefined,
+          metadata:
+            (sanitizedMeta as Prisma.InputJsonValue | undefined) ?? undefined,
         },
       });
 

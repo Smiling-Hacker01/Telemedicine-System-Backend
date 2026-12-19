@@ -27,7 +27,7 @@ describe("Doctor Search & Admin Analytics Integration", () => {
     adminId = adminUser.id;
 
     // Login admin to get valid token
-    const loginRes = await app.inject({
+    await app.inject({
       method: "POST",
       url: "/api/v1/auth/login",
       payload: { email: adminUser.email, password: "dummy" }, // dummy won't match, let's create real password

@@ -6,7 +6,7 @@ import { ConflictError } from "../../src/shared/errors/app-error.js";
 
 describe("Concurrency & Race-Condition Safe Booking", () => {
   let doctorId: string;
-  let patientIds: string[] = [];
+  const patientIds: string[] = [];
 
   beforeAll(async () => {
     // 1. Create a test doctor

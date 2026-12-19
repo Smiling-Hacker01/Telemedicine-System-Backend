@@ -32,7 +32,6 @@ describe("Prescriptions & PHI Security Integration", () => {
       },
     });
     doctorToken = docRes.json().data.tokens.accessToken;
-    const docUserId = docRes.json().data.user.id;
 
     // Doctor profile
     const profileRes = await app.inject({

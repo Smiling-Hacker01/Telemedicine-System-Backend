@@ -3,7 +3,6 @@ import { logger } from "./logger.js";
 import { env } from "./environment.js";
 
 declare global {
-  // eslint-disable-next-line no-var
   var __prisma: PrismaClient | undefined;
 }
 
