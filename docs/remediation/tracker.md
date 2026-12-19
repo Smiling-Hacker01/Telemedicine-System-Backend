@@ -1,0 +1,64 @@
+# Remediation Tracker
+
+Each bug has a regression test in `tests/regression/` that asserts the **correct** behaviour. While the bug is open the test is wrapped in `knownBug(...)` (an expected failure). The fix commit changes it to `it(...)`.
+Run `SHOW_KNOWN_BUGS=1 npx vitest run tests/regression` to see every open bug fail with its real reason.
+
+Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and passes in CI).
+
+| QA | Phase | Regression test | Status | PR / commit |
+| :--- | :---: | :--- | :--- | :--- |
+| 01 | 2 | phase2-auth › QA-01 | open | |
+| 02 | 2 | phase2-auth › QA-02 | open | |
+| 03 | 3 | phase3-booking › QA-03 | open | |
+| 04 | 1 | phase1-validation › QA-04a, 04b, 04c | open | |
+| 05 | 4 | phase4-payments › QA-05a, 05b | open | |
+| 06 | 4 | phase4-payments › QA-06 | open | |
+| 07 | 3 | phase3-booking › QA-07 | open | |
+| 08 | 4 | phase4-payments › QA-08 | open | |
+| 09 | 2 | phase2-auth › QA-09 | open | |
+| 10 | 2 | phase2-auth › QA-10a, 10b, 10c | open | |
+| 11 | 2 | phase2-auth › QA-11 | open | |
+| 12 | 2 | phase2-auth › QA-12 | open | |
+| 13 | 2 | phase2-auth › QA-13 | open | |
+| 14 | 5 | phase5-phi › QA-14a, 14b | open | |
+| 15 | 3 | phase3-booking › QA-15 | open | |
+| 16 | 3 | phase3-booking › QA-16 | open | |
+| 17 | 3 | phase3-booking › QA-17a, 17b | open | |
+| 18 | 3 | phase3-booking › QA-18 | open | |
+| 19 | 3 | phase3-booking › QA-19 | open | |
+| 20 | 3 | phase3-booking › QA-20 | open | |
+| 21 | 4 | phase4-payments › QA-21 | open | |
+| 22 | 4 | phase4-payments › QA-22 | open | |
+| 23 | 5 | phase5-phi › QA-23 | open | |
+| 24 | 3 | phase3-booking › QA-24 | open | |
+| 25 | 3 | phase3-booking › QA-25 (HELD slot; the race itself gets a concurrency test with the fix) | open | |
+| 26 | 3 | `it.todo` in phase7 file. Needs the error classifier that the fix introduces; a unit test lands with it | open | |
+| 27 | 1 | phase1-validation › QA-27 | open | |
+| 28 | 1 | phase1-validation › QA-28 | open | |
+| 29 | 1 | phase1-validation › QA-29 | open | |
+| 30 | 1 | phase1-validation › QA-30 | open | |
+| 31 | 1, 6 | phase1-validation › QA-31 (dates); phase6-search-admin › QA-31b (timezone) | open | |
+| 32 | 1, 5, 6 | phase1 › QA-32a; phase5 › QA-32b; phase6 › QA-32c, 32d | open | |
+| 33 | 6 | phase6-search-admin › QA-33 | open | |
+| 34 | 6 | phase6-search-admin › QA-34 | open | |
+| 35 | 6 | phase6-search-admin › QA-35 (also covers `PAYMENT_PROVIDER`) | open | |
+| 36 | 5 | phase5-phi › QA-36 | open | |
+| 37 | 5 | phase5-phi › QA-37 | open | |
+| 38 | 4 | phase4-payments › QA-38 | open | |
+| 39 | 5 | phase5-phi › QA-39 | open | |
+| 40 | 2 | phase2-auth › QA-40 | open | |
+| 41 | 4 | phase4-payments › QA-41 | open | |
+| 42 | 6 | phase6-search-admin › QA-42a, 42b | open | |
+| 43 | 1 | phase1-validation › QA-43a, 43b | open | |
+| 44 | 7 | phase7-observability › QA-44 | open | |
+| 45 | 1 | phase1-validation › QA-45a, 45b, 45c | open | |
+| 46 | 3 | phase3-booking › QA-46 | open | |
+| 47 | 5, 7 | phase5-phi › QA-47a (audit); phase7 › QA-47b (seed) | open | |
+| 48 | 7 | phase7-observability › QA-48a, 48b | open | |
+| 49 | 3 | phase3-booking › QA-49 | open | |
+| 50 | 3 | phase3-booking › QA-50 | open | |
+| 51 | 2 | phase2-auth › QA-51a, 51b | open | |
+| 52 | 6 | phase6-search-admin › QA-52 | open | |
+| 53 | 6 | phase6-search-admin › QA-53 | open | |
+
+**Coverage of the register:** 52 of 53 bugs have an executable test now; QA-26 gets its test together with the fix. That's 70 regression tests in total.

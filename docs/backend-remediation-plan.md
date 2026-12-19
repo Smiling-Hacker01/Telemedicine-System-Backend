@@ -1,0 +1,385 @@
+# Backend Remediation Plan: QA-01 to QA-53
+
+**Source audit:** `backend_discovery_and_uiux_audit.md` (re-verified 2026-12-19, 53 findings: 7 Critical, 20 High, 18 Medium, 8 Low)
+**Goal:** Fix every backend bug in the audit, one at a time. Each fix is proven by a regression test written first, then by unit, integration and end-to-end tests. The code must be production grade and handle the edge cases listed for each fix.
+**Scope (updated 2026-12-19):** All 53 bugs (Phases 1–7) **and** every "missing capability" in the audit (Phases 8–13). Nothing is deployed yet, so breaking API and schema changes are allowed and **no backwards-compatibility shims** are built (no old webhook signature format, no v1 prescription signatures; the seed is re-signed).
+**Environment:** Docker is available. Local verification runs against the compose stack (Postgres 5434, Redis 6380, plus Mailpit, MinIO and LiveKit added in Phase 8).
+
+---
+
+## 1. How Every Fix Is Done (Definition of Done)
+
+Each QA item follows the same loop. A fix isn't done until every box is ticked.
+
+1. **Reproduce first.** Write a failing test that shows the bug exactly as the audit describes it (for example, "an mfaTicket used as a Bearer token returns 200"). Run it and confirm it fails for the right reason.
+2. **Fix.** Make the smallest correct change at the right layer (schema → repository → service → controller → route). Don't add workarounds in controllers.
+3. **Edge cases.** Add a test for every edge case listed for that item in Section 4. Boundary values, concurrency, wrong role, wrong owner, missing or expired data, and replays are tested explicitly, not assumed.
+4. **Test levels:**
+   - **Unit** (`tests/unit/`): pure logic such as state machines, validators, signature builders, error mapping and DTO mappers. No DB.
+   - **Integration** (`tests/integration/`): the real route through `app.inject()` against real PostgreSQL and Redis. This checks the HTTP status, the response body and the resulting DB state.
+   - **Security** (`tests/security/`): every auth, BOLA (object-level access) and PII item gets a negative test (the attacker's request is refused).
+   - **Concurrency:** every race-condition item gets a `Promise.allSettled` test with 10+ parallel requests, which checks the invariant in the DB afterwards.
+   - **E2E** (`tests/e2e/`, new): the full journey tests in Section 5 must stay green after every phase.
+5. **Quality gates:** these must all pass locally, then in CI: `npm run typecheck`, `npm run lint`, `npm run format:check`, `npm test`, `npm run test:coverage` (thresholds in Section 6), and `docker build`.
+6. **Migration safety** (when the schema changes): `prisma migrate reset` on an empty DB, plus `prisma migrate deploy` on a DB that already holds seed data. Any data migration must be idempotent (safe to run twice).
+7. **Manual smoke:** start the app (`npm run dev`) and run the phase's smoke script (`scripts/smoke/phase-N.sh`, curl based) against it.
+8. **Docs:** update `docs/api/openapi.json`, README and architecture docs where behaviour changed, and mark the QA item as fixed in the audit file.
+9. **Commit:** one commit per QA item, `fix(<module>): <what> (QA-NN)`. The regression test lands in the same commit.
+
+**Branching:** a `fix/remediation-phase-N` branch per phase, cut from `deploy`, and one PR per phase into `deploy`. The repo's existing promotion rules (`deploy → staging → main`) then apply.
+
+---
+
+## 2. Phase 0: Baseline and Test Infrastructure (no bug fixes)
+
+Bug fixes are only as trustworthy as the tests behind them, so this comes first.
+
+| Step | Work | Verified by |
+| :--- | :--- | :--- |
+| 0.1 | Start `docker compose up -d postgres redis`, create `amrutam_test`, run `prisma migrate deploy` and the full suite. **Record the baseline**: which tests pass today and the coverage numbers. | Baseline report saved to `docs/remediation/baseline.md` |
+| 0.1b | Fix the broken tooling the baseline found: `npm run lint` fails (ESLint 9 needs `eslint.config.js`, and `--ext` was removed), and Prettier fails on CRLF working copies. Add `eslint.config.js` (typescript-eslint flat config), `.gitattributes` (`* text=auto eol=lf`), and a lint step in CI. | `npm run lint` and `format:check` pass locally and in CI |
+| 0.2 | Add `tests/helpers/`: data factories (`createPatient`, `createDoctor({verified})`, `createSlot`, `createBooking`), `authHeader(user)`, `signedWebhook(...)`, and a per-test-file DB cleanup that deletes only the rows that file created. Tests must be able to run in parallel. | The regression suite (0.5) is built entirely on the helpers and runs in parallel. Existing integration tests are moved onto the helpers in the phase that touches their module. |
+| 0.3 | Add a `tests/e2e/` suite with an empty journey skeleton (Section 5), plus a `test:e2e` CI step. | The CI job runs it |
+| 0.4 | Add `scripts/smoke/` and a `tests/helpers/probe` harness (the `app.inject` probe used during the audit), so status codes can be checked without a DB. | Script runs |
+| 0.5 | Mark each known bug with `knownBug(...)` (`it.fails`) regression tests that assert the **correct** behaviour. Each phase flips them to `it(...)`. This keeps CI green while making the bug list executable. `SHOW_KNOWN_BUGS=1` runs them as normal tests, to confirm each fails for the right reason. Race-condition tests run several rounds so the expected failure is deterministic. | 70 tests covering 52 of 53 bugs (QA-26 gets its test with the fix), listed in `docs/remediation/tracker.md` |
+
+**Exit gate:** a green baseline, the helpers merged, and all 53 regression tests present and failing as expected.
+
+---
+
+## 3. Phase Order and Why
+
+Phases are ordered by dependency. Each phase builds on the guarantees of the one before it.
+
+| Phase | Theme | QA items | Why this order |
+| :---: | :--- | :--- | :--- |
+| 1 | Error handling and input validation | 04, 27, 28, 29, 30, 31, 32 (dates), 43, 45 | Every later test asserts `400` or `404`. Today those come back as `500`, so this has to be fixed first. |
+| 2 | Authentication and identity | 01, 02, 09, 10, 11, 12, 13, 40, 51 | The biggest risk (MFA bypass, admin self-registration). Later phases rely on trustworthy `request.user`. |
+| 3 | Booking, slot and consultation integrity | 49, 03, 07, 18, 19, 15, 16, 17, 20, 24, 25, 26, 46, 50 | Core money and inventory invariants. Payments (Phase 4) build on the cancellation service from this phase. |
+| 4 | Payments and webhook | 05, 06, 21, 22, 38, 41, 08 (status endpoint and sandbox only) | Depends on the booking state machine from Phase 3. |
+| 5 | PHI, PII and data exposure | 14, 23, 32 (email), 36, 37, 39, 47 (audit sanitize) | Response schemas and DTOs. Easier once validation is route-schema based (Phase 1). |
+| 6 | Search, availability and admin | 32 (rest), 33, 34, 35, 42, 52, 53 | Read paths. Cache invalidation needs the mutation points from Phases 3–5 to be final. |
+| 7 | Observability, docs and tooling | 44, 47 (seed), 48 | Generating the OpenAPI doc only makes sense once all route schemas exist. |
+| 8 | Platform foundations for the gaps | Job queue, email, SMS, file storage, PDF, error tracking adapters | Every gap feature below needs at least one of these. |
+| 9 | Identity and self-verification | Email verification, forgot/reset/change password, patient profile CRUD, doctor credential verification and badge, admin user management | The verification rules from decision D1 decide who may book and who is listed. |
+| 10 | Scheduling | Weekly schedule templates, rescheduling, booking-by-reference, specialties catalogue, next-available slot on search cards | Builds on Phase 3's booking invariants. |
+| 11 | Consultation delivery | Video/audio room tokens (LiveKit), real-time chat, attachments, pre-visit intake, longitudinal patient history | Needs storage (Phase 8) and the cleaned consultation lifecycle. |
+| 12 | Clinical, payments and money | Patient prescription list, Rx PDF, amendments/versioning, formulary autocomplete, Razorpay adapter, invoices/receipts, transaction and payout history, refund/dispute controls | Needs PDF, storage and the Phase 4 payment state machine. |
+| 13 | Engagement and admin insight | Ratings and reviews, notifications (reminders, receipts), revenue time series, audit-log export, doctor earnings dashboard | Last, because they read data the other phases produce. |
+
+Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
+
+---
+
+## 4. Phase-by-Phase Fix Specifications
+
+### Phase 1: Error handling and input validation
+
+**Design**
+- Adopt **`fastify-type-provider-zod`** (already installed, never wired up). Register its `validatorCompiler` and `serializerCompiler`, and give every route a `schema: { params, querystring, body }`. Controllers stop calling `.parse()` by hand. This fixes the 500s at the source and later feeds OpenAPI (QA-44).
+- Rewrite `error-handler.ts` as an ordered mapper:
+  1. `AppError` (unchanged)
+  2. Fastify validation errors and any stray `ZodError` → `400 REQUEST_VALIDATION_FAILED` with `errors: [{ path, message, code }]`
+  3. `FastifyError` with a 4xx `statusCode` (bad JSON `400`, `413`, `415`, rate-limit `429`) → the same status in RFC 7807 shape, plus a `Retry-After` header for 429
+  4. Prisma errors: `P2002` → 409, `P2025` → 404, `P2000`/`P2020`/`P2023` → 400, `PrismaClientValidationError` → 400 (a safety net; validation should catch these first)
+  5. Everything else → 500, with the message hidden outside `development` (the current code also exposes it under `test`)
+- Add `app.setNotFoundHandler` that returns the RFC 7807 404 shape.
+- Add shared schema helpers in `src/shared/validation/`:
+  - `uuidParam`
+  - `isoDate` (a strict calendar date: it rejects `2026-02-31` by round-tripping the parsed date)
+  - `isoDateOrDateTime`
+  - `phone` (E.164, max 20)
+  - `money` (> 0, ≤ 99,999,999.99, at most 2 decimal places)
+  - `trimmedString(min, max)`
+  - `password` (8–72 bytes, because bcrypt truncates after 72)
+
+| QA | Fix | Edge cases that must be tested |
+| :--- | :--- | :--- |
+| 04 | Error mapper above | Invalid body → 400 with field paths; `{bad` → 400; rate limit → 429 with `Retry-After`; empty body with JSON content-type → 400; oversized body → 413; an unknown error → 500 with the message hidden in production |
+| 27 | `uuidParam` on every `/:id` and `/:consultationId` route | `abc`, an empty segment, an uppercase UUID (accepted), a valid but missing UUID → 404 not 500 |
+| 28 | `status: z.nativeEnum(ConsultationStatus)` | Invalid value → 400; each valid value filters correctly; lowercase value → 400 |
+| 29 | `phone` helper | 20 characters (accepted), 21 → 400, letters → 400, missing (allowed) |
+| 30 | `money` helper on create and update | `99999999.99` accepted, `100000000` → 400, `0.001` → 400, negative → 400 |
+| 31 | `isoDate` on bulk slots (dates only; the timezone fix is in Phase 6) | `2026-02-31` → 400, `2026-13-01` → 400, `2028-02-29` accepted (leap year), `2026-02-29` → 400 |
+| 32 (dates) | `isoDate` on search `availableDate` | Same as 31; a past date returns an empty result, not an error |
+| 43 | Not-found handler, plus canonical (sorted-key) JSON for the idempotency hash | Unknown route → RFC 7807 404; the same body with a different key order counts as the same request |
+| 45 | `trimmedString`, `password`, and `.max()` bounds on medication fields and `instructions` | `"  a@b.com "` is normalised; a 73-byte password → 400; a 10k-character medication name → 400; a 50-item medications list (pick a cap, e.g. 30) → 400 |
+
+**Phase exit:** no route returns 500 for any client-caused input. This is proven by a **fuzz-style integration test** that sends malformed params, queries and bodies to every route in the route table and asserts the status is always below 500.
+
+---
+
+### Phase 2: Authentication and identity
+
+**Design**
+- **Token types:** every JWT gets a `typ` claim (`access`, `refresh` or `mfa_challenge`) and an `aud`. MFA tickets are signed with a **separate** `JWT_MFA_SECRET`. `authenticateToken` only accepts `typ === "access"`. MFA login only accepts `typ === "mfa_challenge"`.
+- **User-state check on every request:** `authenticateToken` loads `{ isActive, tokenVersion, role }` for the token's user. This is cached in Redis for 30 s and invalidated whenever the user changes. A request is refused (401) if the user is missing, inactive, or `tokenVersion` doesn't match. The role comes from the DB, not the token, so changing a user's role takes effect immediately.
+- **Refresh token rotation:** add a new `refresh_tokens` table (`id`, `userId`, `familyId`, `tokenHash`, `expiresAt`, `revokedAt`, `replacedById`). Each refresh issues a new token and revokes the old one. **If a revoked token is used again, the whole family is revoked** (a sign the token was stolen). Add `POST /auth/logout` and `POST /auth/logout-all`; logout-all bumps `tokenVersion`.
+- **MFA lifecycle:** a new `mfaPendingSecret` column. `/mfa/setup` writes only the pending secret. `/mfa/verify` moves pending → active and generates recovery codes. If MFA is already on, setup requires a current TOTP. Add `POST /auth/mfa/disable`, which requires a password and a TOTP; the repository method for this already exists but has no route.
+- **Recovery codes:** stored as SHA-256 hashes. A code is used up atomically with a single conditional SQL `UPDATE ... SET codes = array_remove(codes, $hash) WHERE id = $id AND $hash = ANY(codes)`. If 0 rows change, the code was invalid or already used. A data migration hashes the codes that already exist.
+- **Rate limits:** an auth-specific per-route limit using `AUTH_RATE_LIMIT_MAX_PER_MINUTE`, keyed by IP and email. Wrong MFA codes are counted per ticket in Redis; after 5 failures the ticket is burned and the user must log in again. Wrong MFA codes also count toward the account lockout.
+
+| QA | Fix | Edge cases that must be tested |
+| :--- | :--- | :--- |
+| 01 | `typ` claim, separate MFA secret, middleware check | Ticket used as Bearer → 401 on every protected route; an access token used as an MFA ticket → 401; an expired ticket → 401; a ticket signed with the access secret → 401 |
+| 02 | Public register only allows `PATIENT` and `DOCTOR` (decision D1) | `role: ADMIN` → 400; no role → PATIENT; admins are created only by the seed script or a CLI tool |
+| 09 | `isActive` checked in login, MFA login, recovery login, refresh and the middleware | Deactivate while logged in → the next request is 401 within the cache TTL (test with the cache bypassed); an inactive user's login → 403 with a generic message |
+| 10 | Ticket `typ` check, lockout check, hashed codes, atomic use | Two parallel requests with the same code → exactly one succeeds; a used code → 401; lowercase or spaced input still matches; a locked account → 403 |
+| 11 | Pending-secret flow | An abandoned setup leaves the old MFA working; setup while enabled without a TOTP → 403; verify with no pending secret → 400; new recovery codes replace the old ones only after verify |
+| 12 | When `lockedUntil` has passed, reset the counter before evaluating | 5 failures → locked; after expiry, 1 failure → attempts = 1 and not locked; a success resets it to 0 |
+| 13 | Per-route auth limit and MFA attempt counter | Request #11/min to `/auth/login` → 429 RFC 7807; the 6th wrong TOTP on a ticket → ticket burned; the limit applies per IP and per email |
+| 40 | Rotation and reuse detection; only JWT errors become 401, DB errors become 500 | Reusing an old refresh token → 401 and the whole family revoked; refresh after logout → 401; DB down → 500/503, not 401 |
+| 51 | User-state check, plus `mfaVerified` enforcement for ADMIN (decision D2) | An admin without MFA → 403 `MFA_REQUIRED` on `/admin/*`; a deleted user's token → 401 |
+
+**Phase exit:** the full security suite passes, and the auth E2E journey (register → enable MFA → log out → MFA login → recovery login → refresh rotation → reuse detection) is green.
+
+---
+
+### Phase 3: Booking, slot and consultation integrity
+
+**Design**
+- **QA-49 schema fix (Prisma can express all of this):** remove `@unique` from `Consultation.slotId` (it becomes a plain FK plus an index). Add `activeSlotId String? @unique`, which is set to `slotId` while the booking is active and cleared to `NULL` on cancellation (Postgres allows many NULLs under a unique index). This keeps a **DB-level guarantee of at most one active booking per slot** while allowing cancelled history. `AvailabilitySlot.consultation` becomes `consultations Consultation[]`. A data migration backfills `activeSlotId` for every consultation that isn't `CANCELLED`.
+- **One cancellation service** (`ConsultationLifecycleService.cancel`) used by both `POST /bookings/:id/cancel` and `PATCH /consultations/:id/status`. Inside one transaction it:
+  1. locks the consultation, slot and payment with `SELECT ... FOR UPDATE`
+  2. checks the transition is allowed
+  3. sets `cancelledBy`, `cancellationReason` and `activeSlotId = NULL`
+  4. frees the slot if it's in the future
+  5. moves the payment `SUCCESS → REFUND_PENDING` (decision D4)
+  6. writes the audit log
+- **Explicit state machine** in `src/modules/consultations/state-machine.ts`, a pure module that is fully unit tested:
+  - `PENDING_PAYMENT → SCHEDULED` happens **only** through the payment webhook. The manual PATCH can't do it (an admin override needs `reason` plus an audit entry; decision D3).
+  - `NO_SHOW` and `COMPLETED` are terminal.
+  - Patients can cancel `PENDING_PAYMENT` and `SCHEDULED`. Doctors and admins can also cancel `IN_PROGRESS`.
+- **Retrying serialization errors:** check the Prisma error *code* (`P2034`, and `P2010` with `40001` or `40P01`) instead of matching message text. Retry up to 3 times with jittered backoff, then return 409.
+- **Concurrent slot creation:** take `pg_advisory_xact_lock(hashtext(doctorId))` inside the create and bulk-create transaction, so the overlap check and the insert can't be interleaved.
+- **Unpaid booking expiry:** add `PAYMENT_HOLD_MINUTES` (default 15) and `Consultation.paymentDueAt`. The reaper is a function `expireUnpaidBookings(now)`. Phase 3 runs it every minute in-process, guarded by `pg_try_advisory_lock` so only one replica runs it. Phase 8 moves it onto the BullMQ repeatable-job scheduler without changing the function. It cancels expired `PENDING_PAYMENT` bookings through the cancellation service. Booking also expires stale holds on that slot first, so the system stays correct even if the reaper is down.
+
+| QA | Fix | Edge cases that must be tested |
+| :--- | :--- | :--- |
+| 49 | `activeSlotId` design above plus migration | Cancel → rebook succeeds; cancel → rebook → cancel → rebook (3 history rows, 1 active); 10 parallel bookings on a freed slot → exactly 1 succeeds; the backfill migration is idempotent |
+| 03 | Resolve `Doctor.id` from `userId`; `requireRoles([PATIENT, DOCTOR])`; admins use the new `/admin/bookings` (Phase 6) | A doctor with no profile → 404 `DOCTOR_PROFILE_REQUIRED`; a doctor sees only their own bookings; pagination and status filter work; an admin → 403 on this route |
+| 07 | Status PATCH to `CANCELLED` goes through the cancellation service (and requires `cancellationReason`) | The slot is freed and the payment set to refund pending, exactly as in the bookings cancel test; a past slot isn't freed |
+| 18 | `PENDING_PAYMENT → SCHEDULED` removed from the manual transitions | Doctor → 409; admin without `overrideReason` → 409; admin override → 200 plus an audit entry |
+| 19 | Lock rows; follow the state-machine cancel rules | Cancelling `NO_SHOW`, `COMPLETED` or `CANCELLED` → 409; a patient cancelling `IN_PROGRESS` → 409; cancel racing with a payment webhook → a consistent final state (concurrency test) |
+| 15 | Reject booking if the doctor is unverified; unverified doctors' slots are hidden from the public (decision D5) | Booking an unverified doctor's slot → 409 `DOCTOR_NOT_VERIFIED`; un-verifying a doctor with existing bookings keeps those bookings |
+| 16 | `IdempotencyRecord` unique on `(userId, key)`; the stored hash includes `userId` | User B with user A's key and body → a new booking, not A's response |
+| 17 | **Reserve first:** insert an `IN_PROGRESS` record before running the handler (the unique constraint means only one request wins). A concurrent duplicate gets `409 IDEMPOTENCY_IN_PROGRESS`. On failure the record is deleted so the client can retry. The payment idempotency key is derived from the consultation id, not the client key. | 10 parallel identical requests → 1 booking, the others get a replay or 409; the same key after 24 h → a new booking without a P2002; a handler failure → the key can be reused |
+| 20 | Hold expiry and reaper | An expired hold → cancelled and the slot freed; the reaper running on 2 instances processes each booking once; a booking paid just before expiry is **not** cancelled (lock plus status check) |
+| 24 | Advisory lock around check and insert | 10 parallel overlapping creates → exactly 1 succeeds |
+| 25 | `cancelSlot` locks the slot row and refuses `BOOKED` and `HELD` | Slot cancel racing with a booking → either the booking wins (cancel → 409) or the cancel wins (booking → 409), never both |
+| 26 | Retry based on error codes | Unit test the classifier with fake Prisma errors (`P2034`, `P2010`+`40001`, `P2002`, others); the integration concurrency test shows no 500s |
+| 46 | `crypto.randomBytes` → 8-character Crockford base32, retry on P2002 (max 3) | The format regex always matches; a forced collision (mocked generator) → retry succeeds |
+| 50 | An exact `CANCELLED` duplicate is reactivated instead of inserted; bulk reports `{ created, reactivated, skipped }` | Cancel a slot → recreate the same time → 201 and the same row reactivated; bulk over a mix of slots → correct counts |
+
+**Phase exit:** the concurrency suite runs 3 times in a row without flaking, plus the booking E2E journey (book → expire → rebook; book → cancel → rebook).
+
+---
+
+### Phase 4: Payments and webhook
+
+**Design**
+- **Verify the raw body:** add a content-type parser scoped to the webhook plugin that keeps the raw `Buffer`. The HMAC is computed over those exact bytes, and the payload is parsed and validated afterwards.
+- **Timestamp in the signature** (decision D6): the header becomes `x-amrutam-signature: t=<unix>,v1=<hex>` over `${t}.${rawBody}`, with a ±5 min tolerance to stop replays. The old format is dropped (nothing is deployed). When the Razorpay adapter lands (Phase 12), its own `X-Razorpay-Signature` check is a separate provider-specific verifier behind the same webhook pipeline.
+- **Event dedup:** a new `payment_webhook_events` table with `eventId` unique. Insert it first in the transaction; on a conflict return `IDEMPOTENT_IGNORE`.
+- **Payment state machine:** `INITIATED → PENDING → SUCCESS | FAILED`, `FAILED → SUCCESS` (retry), `SUCCESS → REFUND_PENDING → REFUNDED`. Anything else is ignored and audited as `OUT_OF_ORDER`. The payment and consultation rows are locked with `FOR UPDATE`.
+- **Amount check:** compare with Decimal at 2 dp (`Prisma.Decimal.equals`) and require the currency to match. A mismatch → payment `FAILED` with reason `AMOUNT_MISMATCH`, audited, and the consultation is **not** scheduled.
+
+| QA | Fix | Edge cases that must be tested |
+| :--- | :--- | :--- |
+| 05 | Zod validation on the webhook payload, plus the amount and currency check | A missing `data` → 400 (signed); `amount: 1` → payment FAILED/AMOUNT_MISMATCH; `500.001` → 400; a currency mismatch → rejected; an unknown event → 200 `EVENT_UNHANDLED` |
+| 06 | `succeeded` only schedules a consultation that is `PENDING_PAYMENT`. On a cancelled booking → payment `SUCCESS` and then immediately `REFUND_PENDING`, audited, with no change to the consultation | Late success after cancel → consultation still `CANCELLED`, payment refund pending; late success after expiry → same |
+| 21 | Transitions follow the state machine | `failed` after `SUCCESS` → ignored and audited; `succeeded` after `FAILED` → SUCCESS (retry works) |
+| 22 | Raw-body HMAC | Same JSON with different whitespace or key order → the signature still verifies over the bytes actually sent; a single-byte tamper → 401; an old timestamp → 401 |
+| 38 | `ForbiddenError` (403); move the payment to `PENDING` when initiated | Another patient → 403; a doctor or admin → 403; a booking that isn't `PENDING_PAYMENT` → 409; initiating twice → the same intent (idempotent) |
+| 41 | Handle `refund.processed` (`REFUND_PENDING → REFUNDED`) and dedupe on `eventId` | The same `eventId` twice → the second is ignored; refunding a payment that isn't refund-pending → ignored and audited |
+| 08 (partial) | Add `GET /payments/consultation/:consultationId` (owner, assigned doctor, admin) and a **sandbox** `POST /payments/sandbox/:paymentId/complete` that signs and sends a webhook internally. It is only registered when `PAYMENT_PROVIDER=mock` and `NODE_ENV !== production`. | The sandbox route doesn't exist in production (route-table test); polling returns the current status; BOLA → 403 |
+
+**Phase exit:** the payment E2E journey (book → initiate → sandbox success → scheduled; failure → retry → success; cancel after pay → refund pending → refund processed) passes, and a webhook replay test passes.
+
+---
+
+### Phase 5: PHI, PII and data exposure
+
+**Design**
+- **Response schemas on every route** (through the Zod serializer). The serializer **removes** fields that aren't declared, so a later code change can't leak a field by accident. A shared set of DTOs (`PublicDoctorDto`, `ConsultationDto`, `PrescriptionDto`, and so on) defines what each role is allowed to see.
+- **Notes encryption:** `Consultation.notes` is encrypted with the same AES-256-GCM helper. A one-off, idempotent data migration script (`scripts/migrations/encrypt-consultation-notes.ts`) skips values already in `iv:tag:ct` form and runs in batches of 500.
+- **Prescription signature v2:** a canonical JSON payload of `{v:2, doctorId, licenseNumber, consultationId, diagnosis, medications, advice, version}` signed with a **dedicated** `PRESCRIPTION_SIGNING_KEY` (not the encryption key). A new `signatureVersion` column. There's no v1 support: the seed is re-signed with v2. Reads return `signatureValid: boolean`.
+- **Deep sanitising:** log redaction and audit sanitising walk nested objects and arrays (capped at a set depth), and the redaction list gains `advice`, `notes` and `mfaTicket`.
+
+| QA | Fix | Edge cases that must be tested |
+| :--- | :--- | :--- |
+| 14 | `PublicDoctorDto` (name, specialties, experience, fee, rating, bio, verified only); unverified doctors → 404 for the public | The response has no `email`, `phone`, `address`, `dateOfBirth` or `emergencyContact` (assert the exact key set); an unverified doctor's own `/me/profile` still works; an admin can view unverified doctors through `/admin/doctors/:id` |
+| 23 | Remove `prescription` from consultation and booking responses; add `hasPrescription: boolean` | Assert no ciphertext pattern (`/^[0-9a-f]{24}:[0-9a-f]{32}:/`) appears anywhere in any response body (a recursive scan helper) |
+| 32 (email) | Search results use `PublicDoctorDto` | No `email` key |
+| 36 | Audit `PRESCRIPTION_VIEWED`, `CONSULTATION_VIEWED`, `DOCTOR_PROFILE_UPDATED` (with the list of changed fields), `AVAILABILITY_SLOT_CANCELLED`, `PAYMENT_INITIATED` | Each action writes exactly one audit row with actor, resource and correlation id; a **denied** access (403) is also audited as FAILURE |
+| 37 | Signature v2, verify on read, return `version` from POST | Tampering with the ciphertext → decrypt fails → 500 is **not** acceptable: it must return 409 `PRESCRIPTION_INTEGRITY_FAILURE` and be audited; the re-signed seed record verifies; changing `advice` → `signatureValid: false` |
+| 39 | Encrypt notes; add `PATCH /consultations/:id/notes` (assigned doctor only, not on terminal states except `COMPLETED` within 24 h; decision D7) | Raw DB value is ciphertext; API returns plaintext to the doctor, patient and admin; another doctor → 403; migration idempotency (run it twice) |
+| 47 (audit) | Recursive sanitiser | `{a:{password:"x"}}` → redacted; arrays of objects; circular reference doesn't crash |
+
+**Phase exit:** a **PII/PHI leak scanner** integration test calls every GET route as every role and asserts that no forbidden key or ciphertext pattern appears in a response unless that role is allowed to see it.
+
+---
+
+### Phase 6: Search, availability and admin
+
+| QA | Fix | Edge cases that must be tested |
+| :--- | :--- | :--- |
+| 32 (rest) | Clamp `availableDate` to `max(dayStart, now)`; interpret the date in `tz` (a query param, default `Asia/Kolkata`); case-insensitive specialty search via a normalised `specialtiesNormalized String[]` column kept in sync in the repository (plus a backfill migration) | Today with slots only in the past → not matched; `"ayurveda"` matches `"Ayurveda"`; IST day boundaries are correct around midnight UTC |
+| 31 (timezone) | Bulk slots take `timezone` (an IANA name, validated; default from config) and build times with `Intl`-based conversion (or `@js-temporal/polyfill`) | `Asia/Kolkata` 09:00–12:00 → 03:30–06:30Z; DST zone (`America/New_York`) on a transition day produces no duplicate or missing slot; invalid timezone → 400 |
+| 33 | `GET /availability`: pagination (`limit` default 100, max 500), accepts a date or a datetime, the public default is `status=AVAILABLE` and `startDate=now`, and either `doctorId` or a date range is **required** | A query with neither → 400; an unverified doctor's slots aren't public; `meta.total` is correct |
+| 34 | Cache **versioning**: the key becomes `search:v{n}:<hash>`; doctor create, update and verify plus every slot status change do `INCR search:version`. Redis failure → no caching (fail open) and a log line | Verify a doctor → the next search shows them immediately; book the last slot → `availableDate` search drops the doctor; Redis down → search still works |
+| 35 | Wire `REDIS_KEY_PREFIX` (ioredis `keyPrefix`) and `CACHE_DEFAULT_TTL_SEC`; pass `DATABASE_POOL_MAX` as Prisma `connection_limit`; remove `DATABASE_POOL_MIN` (Prisma has no such setting) and document that; `AUTH_RATE_LIMIT_MAX_PER_MINUTE` is used from Phase 2 | An env unit test checks that every validated variable is actually used (a grep-based test) |
+| 42 | `GET /admin/doctors?verified=&q=&page=&limit=`, `GET /admin/doctors/:id`, `GET /admin/bookings` (filters: status, doctorId, patientId, date range), `recentBookings` includes the doctor; audit logs gain `from`, `to` and `outcome` filters | Non-admin → 403; pagination bounds; date range `from > to` → 400 |
+| 52 | `totalRevenue` is always a string with 2 decimals (`"0.00"`) | Empty DB → `"0.00"` |
+| 53 | Every paginated `orderBy` adds `{ id: "asc" }` as a tie-breaker | 30 doctors with the same rating, paged at 10 → 30 unique ids, no repeats |
+
+---
+
+### Phase 7: Observability, docs and tooling
+
+| QA | Fix | Edge cases that must be tested |
+| :--- | :--- | :--- |
+| 48 | Metric `route` label = `routeOptions.url ?? "UNMATCHED"`; `/metrics` needs `Authorization: Bearer $METRICS_TOKEN` (or is disabled if the token isn't set in production); `/docs` is off in production unless `ENABLE_API_DOCS=true` | 1,000 random 404s → label cardinality stays at 1; `/metrics` without a token → 401 |
+| 44 | Generate `docs/api/openapi.json` from the route schemas (`scripts/generate-openapi.ts`); CI fails if the committed file differs from the generated one | The contract test checks that every route has request **and** response schemas and that `components.schemas` isn't empty |
+| 47 (seed) | Seed uses `upsert` everywhere with stable natural keys | `db:seed` twice → no error and the same row counts |
+
+---
+
+## 4b. Audit-Gap Features (Phases 8–13)
+
+The same Definition of Done (Section 1) applies to every feature here. Each feature also has a fake for every external provider so tests run offline, plus an integration test against the real dev container where one exists (Mailpit, MinIO, LiveKit).
+
+### Phase 8: Platform foundations
+
+| Component | Choice | Dev/test setup | Tests |
+| :--- | :--- | :--- | :--- |
+| Background jobs | **BullMQ** on the existing Redis: a separate `worker` process (`src/worker.ts`, its own Docker service) for reminders, the payment-expiry reaper, emails and PDF rendering | Same Redis; jobs run inline in tests through a `JobRunner` interface | Retries with backoff, dead-letter after N attempts, duplicate job ids are deduplicated, graceful shutdown drains jobs |
+| Email | `Mailer` interface → **Nodemailer SMTP** adapter; templates in `src/templates/email/*` (MJML or plain HTML) | **Mailpit** container (SMTP 1025, UI 8025); tests read the Mailpit API | Template renders with every variable; no PHI in subject lines; sending failure → job retry |
+| SMS | `SmsSender` interface → console/dev adapter; production adapter (MSG91 or Twilio) added once credentials exist | Dev adapter writes to a Redis list the tests read | Phone normalised to E.164; rate limited per number |
+| File storage | `ObjectStorage` interface → **S3-compatible** adapter (`@aws-sdk/client-s3`), presigned PUT/GET URLs with short expiry, private bucket | **MinIO** container | Content type is checked by **magic bytes**, not file extension; size limits per purpose; an object key can't be guessed (UUID); downloads only after a BOLA check; files that never finish uploading are cleaned up |
+| PDF | **pdfkit**, rendered server-side in the worker | — | Snapshot test of the text layer; Unicode (Hindi/Devanagari) font embedded |
+| Error tracking | Optional **Sentry** SDK, on only when `SENTRY_DSN` is set; PHI scrubbed by `beforeSend` | Off in tests | The scrubber removes the redaction-list keys |
+| Clock | `Clock` interface (introduced in Phase 3) used by every job | Fake clock in tests | — |
+
+### Phase 9: Identity and self-verification (decision D1)
+
+- **Everyone verifies their email.** `isEmailVerified` becomes real. Registration sends a verification link (single-use token, stored hashed, 24 h expiry, resend rate-limited). Unverified accounts **can log in** but **can't book** (patients) or **submit credentials** (doctors).
+- **Doctors earn the verified badge themselves.** A new `DoctorVerificationRequest` model (`status: DRAFT | SUBMITTED | APPROVED | REJECTED`, `registrationCouncil`, `registrationYear`, `licenseNumber`, uploaded documents for the license certificate, degree and government ID, `reviewedBy`, `rejectionReason`). The doctor fills it in and submits it. The admin queue (`GET /admin/verification-requests`) approves or rejects with a reason. Approval sets `Doctor.isVerified = true` (the badge). Rejection lets the doctor resubmit. Both outcomes notify the doctor by email. Changing the license number later resets the badge until it's re-reviewed.
+- **Password flows:** `POST /auth/forgot-password` always returns 202 (so it can't be used to find out which emails exist); the reset token is hashed, single-use and expires in 30 minutes. A reset revokes every refresh token and bumps `tokenVersion`. `POST /auth/change-password` needs the current password. A password can't be reused within the last 5 changes (decision D9).
+- **Patient profile:** `GET/PATCH /patients/me/profile` (date of birth, gender, blood group, address, emergency contact) with validated enums. The profile counts as PII: every change is audited.
+- **Admin user management:** list and search users, activate or deactivate (bumps `tokenVersion`), unlock the account, reset MFA (requires the admin's own fresh MFA). Every action is audited with a reason.
+
+Edge cases: an expired token, an already-used token, a token for a deleted user, a resubmission while one is still pending → 409, an admin can't deactivate themselves, the last remaining admin can't be deactivated.
+
+### Phase 10: Scheduling
+
+- **Weekly templates:** `ScheduleTemplate` (weekday, start, end, slot length, buffer, timezone, effective from/to). A daily job generates 14 days of slots ahead through the same advisory-lock path as manual creation. Changing a template never touches booked slots.
+- **Rescheduling:** `POST /bookings/:id/reschedule { newSlotId }` runs in **one transaction**: lock both slots in a fixed order (sorted by id) so two reschedules can't deadlock, move the booking to the new slot and free the old one, and keep the payment. Limits: rescheduling must happen ≥ 2 h before the start, at most 2 times per booking (decision D10), and only to the same doctor.
+- `GET /bookings/by-reference/:ref` (BOLA-checked); `GET /specialties` (from a catalogue table, cached); `nextAvailableSlot` on search cards through one `LATERAL` query (no N+1).
+
+Edge cases: rescheduling to a slot taken by someone else at the same moment (concurrency test), rescheduling to the same slot, rescheduling after the consultation started → 409, timezone/DST correctness for template generation.
+
+### Phase 11: Consultation delivery
+
+- **Video and audio:** `POST /consultations/:id/room-token` issues a **LiveKit** token. The room name is the consultation id, the identity is the user id, and the token lasts 2 h. It's only issued to the patient or assigned doctor, only while `SCHEDULED` (within 10 minutes of the start time) or `IN_PROGRESS`. A **LiveKit** dev container is added to docker-compose. A LiveKit webhook records join/leave events; the doctor joining can move the booking to `IN_PROGRESS` automatically.
+- **Chat:** a `ConsultationMessage` table (body encrypted as PHI), `@fastify/websocket` at `/ws/consultations/:id` authenticated with a short-lived WS ticket, Redis pub/sub so multiple app instances can share it, plus REST history with cursor pagination. CHAT-type consultations use this as their main channel.
+- **Attachments:** lab reports and images uploaded through presigned URLs (Phase 8), linked to a consultation, PHI, downloads BOLA-checked and audited.
+- **Pre-visit intake:** a patient form (symptoms, duration, current medicines, allergies) submitted once before the start time and encrypted. The doctor reads it in the consultation workspace.
+- **Patient history for doctors:** `GET /doctors/me/patients/:patientId/history` returns only consultations **this doctor** has had with this patient (decision D11). Each read is audited.
+
+Edge cases: a token request by a third party → 403; a token for a cancelled consultation → 409; a WebSocket with an expired ticket → closed with code 4401; a message over the size limit; an attachment with a mismatched MIME type; intake submitted after the start → 409.
+
+### Phase 12: Clinical, payments and money
+
+- `GET /prescriptions/my` (patient, paginated, decrypted) and `GET /prescriptions/:id/pdf` (a signed PDF with a QR code pointing to the public verification endpoint `GET /prescriptions/verify/:id/:signatureDigest`, which reveals **no PHI**, only valid/invalid plus doctor name and date).
+- **Amendments:** the original stays immutable. `POST /prescriptions/:id/amendments` creates `version + 1` linked to `supersedesId`, allowed within 7 days by the issuing doctor only (decision D12). Reads return the latest version plus the history.
+- **Formulary:** a `Medicine` catalogue table (Ayurvedic and allopathic, seeded) and `GET /medicines?q=` with trigram search (`pg_trgm`).
+- **Razorpay adapter** behind a `PaymentProvider` interface (`createOrder`, `verifyWebhook`, `refund`). `mock` stays the default for dev and tests. Real Razorpay **test-mode** integration tests run only when `RAZORPAY_KEY_ID`/`SECRET` are set (see the open item in Section 8).
+- **Refunds and disputes:** admin `POST /admin/payments/:id/refund` (full or partial, with a reason, going through the provider), `Dispute` records with status tracking.
+- **Invoices and receipts:** generated as PDFs by the worker on `SUCCESS`, numbered from a gap-free per-financial-year sequence (`INV/2026-27/000123`), with GST fields configurable, stored in the object store.
+- **Transaction history:** patient payment history and a doctor payout ledger (earnings per consultation minus a configurable platform fee, settled or pending).
+
+Edge cases: a partial refund that would exceed the amount paid → 400; a duplicate refund request is idempotent; invoice numbers stay unique and gap-free under concurrency; amending after 7 days → 409; another doctor amending → 403.
+
+### Phase 13: Engagement and admin insight
+
+- **Ratings and reviews:** one review per **COMPLETED** consultation, by its patient, editable for 7 days. `Doctor.rating` and `totalReviews` are recalculated in the same transaction (with an advisory lock per doctor). Admins can moderate (hide plus reason). Public review listings show the patient's first name and last initial only.
+- **Notifications:** booking confirmation, payment receipt, a reminder 24 h and 1 h before the start (BullMQ delayed jobs, cancelled or moved on cancel and reschedule), verification decision, and password changed. In-app notifications in a table plus `GET /notifications` and a mark-as-read endpoint. Per-user channel preferences.
+- **Admin insight:** revenue and bookings time series (`GET /admin/analytics/timeseries?from&to&interval=day|week|month`, computed with `date_trunc`, timezone-aware), audit-log export as streamed CSV with date-range and outcome filters, plus a doctor earnings dashboard.
+
+Edge cases: reviewing a consultation that isn't completed → 409; a second review → 409; a reminder for a consultation cancelled after the job was queued → the job is a no-op; a CSV export of 100k rows streams without loading everything into memory (memory-bound test); time-series empty buckets are zero-filled.
+
+---
+
+## 5. End-to-End Journeys (kept green from Phase 2 onward)
+
+Each journey is one `tests/e2e/*.e2e.test.ts` file. It runs against a freshly migrated DB and real Redis and uses only the public HTTP API, no direct Prisma calls except for setup assertions.
+
+1. **Patient happy path:** register → search → doctor profile → slots → book (with Idempotency-Key) → initiate payment → sandbox success → consultation SCHEDULED → doctor starts → prescription → doctor completes → patient reads the prescription (`signatureValid: true`).
+2. **Cancel and rebook:** book → pay → patient cancels → refund pending → refund webhook → REFUNDED → a second patient books the same slot.
+3. **Abandoned payment:** book → no payment → reaper (time-travel via an injectable clock) → slot free → rebook.
+4. **Doctor onboarding:** register as DOCTOR → create profile → invisible in search → admin finds them in `/admin/doctors?verified=false` → verifies → visible in search immediately (cache invalidation).
+5. **MFA lifecycle:** enable → log out → ticket can't be used as a Bearer → TOTP login → recovery-code login → the same code is rejected → refresh rotation → reuse detection revokes the family.
+6. **Attacker suite:** self-register as ADMIN, use a ticket as a Bearer, read another patient's booking, prescription or payment, replay a webhook, reuse an idempotency key across users. Every attempt must fail with the right status and an audit FAILURE row.
+
+An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so expiry, lockout and token tests don't use `sleep`.
+
+---
+
+## 6. Quality Bars
+
+- **Coverage thresholds** (raised in `vitest.config.ts` at the end of each phase): lines 85 %, branches 80 %, functions 85 %. Every touched module must have ≥ 90 % branch coverage for its state machines and validators.
+- **No `as` casts on request input.** Everything comes through typed route schemas.
+- **No message-text matching** for error handling. Only typed error classes and Prisma codes.
+- **Every new configuration value** is validated in `environment.ts`, documented in `.env.example`, and has a safe production default (or the app fails to start).
+- **Every schema change:** a forward migration, a data backfill where needed, a rollback note in the PR, and `migrate deploy` tested on a seeded DB.
+- **Every behaviour change visible to the frontend** is listed in the CHANGELOG under "Breaking for clients" (see Section 7).
+- **Performance guard:** the load benchmark (`npm run benchmark`) runs before and after Phases 2 and 3. p95 latency must not regress by more than 15 %. The per-request user-state lookup is the main risk, hence the Redis cache.
+
+---
+
+## 7. Client-Facing Breaking Changes (to announce)
+
+| Change | Phase |
+| :--- | :---: |
+| Validation errors are `400` with an `errors[]` array (previously `500`) | 1 |
+| `register` no longer accepts `role: ADMIN` | 2 |
+| Refresh tokens rotate: clients must store the **new** refresh token from every refresh; `POST /auth/logout` added | 2 |
+| `my-bookings` is for patients and doctors only; admins use `/admin/bookings` | 3 |
+| Unpaid bookings expire after `PAYMENT_HOLD_MINUTES` | 3 |
+| `PATCH /consultations/:id/status` to `CANCELLED` requires `cancellationReason` | 3 |
+| Webhook signature format `t=…,v1=…` over the raw body | 4 |
+| `payments/initiate` returns `403` (not `401`) for another user's booking | 4 |
+| Consultation and booking responses have `hasPrescription` and no `prescription` object | 5 |
+| Public doctor and search responses no longer include `email` or the full profile | 5 |
+| `GET /availability` needs `doctorId` or a date range, and is paginated | 6 |
+| `totalRevenue` is always a string | 6 |
+
+---
+
+## 8. Decisions (resolved 2026-12-19)
+
+| ID | Question | Decision |
+| :--- | :--- | :--- |
+| D1 | Which roles may self-register? | **PATIENT and DOCTOR.** Everyone verifies their email. Doctors start unverified and earn the verified badge by submitting credentials that an admin approves (Phase 9). Admins can't self-register. |
+| D2 | Require MFA for ADMIN accounts? | **Yes.** `/admin/*` refuses tokens without `mfaVerified`. |
+| D3 | Can an admin move `PENDING_PAYMENT → SCHEDULED` by hand? | **Only with a mandatory reason and an audit entry.** |
+| D4 | Paid payment on cancellation | **`REFUND_PENDING` until `refund.processed`.** |
+| D5 | Can unverified doctors create slots? | **Yes, but the slots are hidden from the public and can't be booked.** |
+| D6 | Webhook signature format | **`t=…,v1=…` over the raw body. No compatibility flag** (nothing is deployed). |
+| D7 | When can a doctor edit consultation notes? | **IN_PROGRESS, and COMPLETED for 24 h.** |
+| D8 | Default timezone for date-only inputs | **`Asia/Kolkata`, overridable with `tz`.** |
+| D9 | Password reuse rule | **Last 5 passwords can't be reused** (plan default). |
+| D10 | Rescheduling limits | **≥ 2 h before start, at most 2 reschedules, same doctor** (plan default). |
+| D11 | Patient history visible to doctors | **Only this doctor's own consultations with the patient** (plan default). |
+| D12 | Prescription amendments | **Issuing doctor only, within 7 days** (plan default). |
+
+**Open item (not blocking until Phase 12):** real Razorpay test-mode keys, and a production SMS provider choice (MSG91 or Twilio). Until then the `mock` payment provider and the dev SMS adapter are used, and the Razorpay integration tests are skipped when the keys are missing (the skip is reported in CI, never silent).
+
+---
+
+## 9. Tracking
+
+- `docs/remediation/tracker.md`: one row per QA item with the phase, status, PR, commit, and the regression test file and name.
+- The audit file is updated at the end of each phase: each fixed item gets **[Fixed in PR #N]**.
+- Phase PR description template: the QA items fixed, the list of tests added (unit, integration, e2e, security, concurrency), a summary of the quality-gate output, migration notes, and the breaking changes.
