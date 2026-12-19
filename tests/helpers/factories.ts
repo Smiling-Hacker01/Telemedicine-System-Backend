@@ -1,0 +1,219 @@
+import { randomUUID } from "node:crypto";
+import {
+  ConsultationStatus,
+  ConsultationType,
+  PaymentStatus,
+  Prisma,
+  SlotStatus,
+  UserRole,
+  type AvailabilitySlot,
+  type Consultation,
+  type Doctor,
+  type Payment,
+  type User,
+} from "@prisma/client";
+import { prisma } from "../../src/config/database.js";
+import { hashPassword } from "../../src/shared/security/hash.js";
+
+/** Password every factory-created user can log in with. */
+export const TEST_PASSWORD = "SecurePass123!";
+
+let cachedHash: Promise<string> | undefined;
+function testPasswordHash(): Promise<string> {
+  cachedHash ??= hashPassword(TEST_PASSWORD);
+  return cachedHash;
+}
+
+/** Short unique tag so parallel test files never collide on unique columns. */
+export function uniqueTag(): string {
+  return randomUUID().replace(/-/g, "").slice(0, 12);
+}
+
+export function minutesFromNow(minutes: number): Date {
+  return new Date(Date.now() + minutes * 60_000);
+}
+
+export interface CreatedDoctor {
+  user: User;
+  doctor: Doctor;
+}
+
+/**
+ * Tracks every row a test file creates and deletes them in foreign-key-safe order.
+ * One instance per test file; call `cleanup()` in `afterAll`.
+ */
+export class TestData {
+  private readonly userIds = new Set<string>();
+  private readonly idempotencyKeys = new Set<string>();
+
+  trackUser(id: string): void {
+    this.userIds.add(id);
+  }
+
+  trackIdempotencyKey(key: string): void {
+    this.idempotencyKeys.add(key);
+  }
+
+  async createUser(
+    opts: {
+      role?: UserRole;
+      email?: string;
+      firstName?: string;
+      lastName?: string;
+      isActive?: boolean;
+      phone?: string;
+    } = {},
+  ): Promise<User> {
+    const tag = uniqueTag();
+    const user = await prisma.user.create({
+      data: {
+        email: (opts.email ?? `user.${tag}@test.amrutam.local`).toLowerCase(),
+        passwordHash: await testPasswordHash(),
+        role: opts.role ?? UserRole.PATIENT,
+        isActive: opts.isActive ?? true,
+        profile: {
+          create: {
+            firstName: opts.firstName ?? "Test",
+            lastName: opts.lastName ?? `User${tag.slice(0, 4)}`,
+            phone: opts.phone,
+          },
+        },
+      },
+    });
+    this.trackUser(user.id);
+    return user;
+  }
+
+  createPatient(opts: { email?: string; isActive?: boolean } = {}) {
+    return this.createUser({ ...opts, role: UserRole.PATIENT });
+  }
+
+  createAdmin(opts: { email?: string } = {}) {
+    return this.createUser({ ...opts, role: UserRole.ADMIN });
+  }
+
+  async createDoctor(
+    opts: {
+      verified?: boolean;
+      fee?: number;
+      specialties?: string[];
+      experienceYears?: number;
+      rating?: number;
+      bio?: string;
+      firstName?: string;
+      lastName?: string;
+    } = {},
+  ): Promise<CreatedDoctor> {
+    const user = await this.createUser({
+      role: UserRole.DOCTOR,
+      firstName: opts.firstName ?? "Doc",
+      lastName: opts.lastName,
+    });
+    const doctor = await prisma.doctor.create({
+      data: {
+        userId: user.id,
+        licenseNumber: `LIC-${uniqueTag()}`,
+        specialties: opts.specialties ?? ["General Medicine"],
+        experienceYears: opts.experienceYears ?? 5,
+        consultationFee: new Prisma.Decimal(opts.fee ?? 500),
+        isVerified: opts.verified ?? true,
+        rating: new Prisma.Decimal(opts.rating ?? 5),
+        bio: opts.bio,
+      },
+    });
+    return { user, doctor };
+  }
+
+  async createSlot(opts: {
+    doctorId: string;
+    startsInMinutes?: number;
+    durationMinutes?: number;
+    status?: SlotStatus;
+  }): Promise<AvailabilitySlot> {
+    const start = minutesFromNow(opts.startsInMinutes ?? 24 * 60);
+    const end = new Date(
+      start.getTime() + (opts.durationMinutes ?? 30) * 60_000,
+    );
+    return prisma.availabilitySlot.create({
+      data: {
+        doctorId: opts.doctorId,
+        startTime: start,
+        endTime: end,
+        status: opts.status ?? SlotStatus.AVAILABLE,
+      },
+    });
+  }
+
+  /**
+   * Inserts a consultation + payment directly (bypassing the booking service),
+   * for tests that need a booking in a specific state.
+   */
+  async createBooking(opts: {
+    patientId: string;
+    doctor: Doctor;
+    slot: AvailabilitySlot;
+    status?: ConsultationStatus;
+    paymentStatus?: PaymentStatus;
+    notes?: string;
+  }): Promise<{ consultation: Consultation; payment: Payment }> {
+    await prisma.availabilitySlot.update({
+      where: { id: opts.slot.id },
+      data: { status: SlotStatus.BOOKED },
+    });
+    const consultation = await prisma.consultation.create({
+      data: {
+        bookingReference: `AMR-TEST-${uniqueTag()}`,
+        patientId: opts.patientId,
+        doctorId: opts.doctor.id,
+        slotId: opts.slot.id,
+        status: opts.status ?? ConsultationStatus.PENDING_PAYMENT,
+        consultationType: ConsultationType.VIDEO,
+        scheduledStartTime: opts.slot.startTime,
+        scheduledEndTime: opts.slot.endTime,
+        notes: opts.notes,
+      },
+    });
+    const payment = await prisma.payment.create({
+      data: {
+        consultationId: consultation.id,
+        amount: opts.doctor.consultationFee,
+        currency: "INR",
+        status: opts.paymentStatus ?? PaymentStatus.INITIATED,
+        idempotencyKey: `pay_test_${uniqueTag()}`,
+      },
+    });
+    return { consultation, payment };
+  }
+
+  /** Deletes everything this file created, children first. Safe to call twice. */
+  async cleanup(): Promise<void> {
+    const userIds = [...this.userIds];
+    if (userIds.length > 0) {
+      const doctors = await prisma.doctor.findMany({
+        where: { userId: { in: userIds } },
+        select: { id: true },
+      });
+      const doctorIds = doctors.map((d) => d.id);
+      const consultationScope: Prisma.ConsultationWhereInput = {
+        OR: [{ patientId: { in: userIds } }, { doctorId: { in: doctorIds } }],
+      };
+      await prisma.prescription.deleteMany({
+        where: { consultation: consultationScope },
+      });
+      await prisma.payment.deleteMany({
+        where: { consultation: consultationScope },
+      });
+      await prisma.consultation.deleteMany({ where: consultationScope });
+      await prisma.auditLog.deleteMany({ where: { actorId: { in: userIds } } });
+      // Doctor, Profile and AvailabilitySlot rows cascade from User.
+      await prisma.user.deleteMany({ where: { id: { in: userIds } } });
+    }
+    if (this.idempotencyKeys.size > 0) {
+      await prisma.idempotencyRecord.deleteMany({
+        where: { key: { in: [...this.idempotencyKeys] } },
+      });
+    }
+    this.userIds.clear();
+    this.idempotencyKeys.clear();
+  }
+}
