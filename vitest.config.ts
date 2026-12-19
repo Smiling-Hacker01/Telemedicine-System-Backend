@@ -1,10 +1,18 @@
 import { defineConfig } from 'vitest/config';
 import path from 'path';
+import fs from 'fs';
+import dotenv from 'dotenv';
+
+// Load .env.test into the worker environment BEFORE any module is imported.
+// Without this, importing @prisma/client first makes Prisma auto-load `.env`
+// (the dev database), and dotenv in environment.ts will not override it.
+const testEnv = dotenv.parse(fs.readFileSync(path.resolve(__dirname, '.env.test')));
 
 export default defineConfig({
   test: {
     globals: true,
     environment: 'node',
+    env: { ...testEnv, NODE_ENV: 'test' },
     include: ['tests/**/*.test.ts', 'src/**/*.spec.ts'],
     coverage: {
       provider: 'v8',
@@ -16,6 +24,7 @@ export default defineConfig({
         'prisma/**',
         'prisma.config.ts',
         'vitest.config.ts',
+        'eslint.config.mjs',
         'scripts/**',
         'src/server.ts',
         'src/shared/types/**',
