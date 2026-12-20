@@ -143,3 +143,18 @@ export class IdempotencyInProgressError extends AppError {
     super(409, "IDEMPOTENCY_IN_PROGRESS", message);
   }
 }
+
+/** A body that passed authentication but is not valid JSON. */
+export class MalformedBodyError extends AppError {
+  constructor(message = "The request body is not valid JSON") {
+    super(400, "MALFORMED_JSON_BODY", message);
+  }
+}
+
+export class PaymentHoldExpiredError extends AppError {
+  constructor(
+    message = "The time to pay for this booking has run out. Please book again.",
+  ) {
+    super(409, "PAYMENT_HOLD_EXPIRED", message);
+  }
+}

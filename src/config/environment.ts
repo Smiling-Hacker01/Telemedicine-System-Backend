@@ -86,7 +86,15 @@ const environmentSchema = z.object({
 
   // Payment Webhook
   PAYMENT_WEBHOOK_SECRET: z.string().min(32),
-  PAYMENT_PROVIDER: z.string().default("mock"),
+  // Only the mock adapter exists until the Razorpay adapter (Phase 12).
+  PAYMENT_PROVIDER: z.enum(["mock"]).default("mock"),
+  // How far a webhook timestamp may be from now before it is refused (replay window).
+  PAYMENT_WEBHOOK_TOLERANCE_SEC: z.coerce
+    .number()
+    .int()
+    .min(30)
+    .max(3600)
+    .default(300),
 
   // CORS
   CORS_ORIGIN: z.string().default("*"),

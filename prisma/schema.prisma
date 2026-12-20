@@ -231,7 +231,8 @@ model Payment {
   createdAt         DateTime      @default(now()) @db.Timestamptz(6)
   updatedAt         DateTime      @updatedAt @db.Timestamptz(6)
 
-  consultation Consultation @relation(fields: [consultationId], references: [id])
+  consultation  Consultation          @relation(fields: [consultationId], references: [id])
+  webhookEvents PaymentWebhookEvent[]
 
   @@index([consultationId])
   @@index([status])
@@ -305,4 +306,21 @@ model RefreshToken {
   @@index([familyId])
   @@index([expiresAt])
   @@map("refresh_tokens")
+}
+
+/// Every payment-provider event that passed signature verification, keyed by
+/// the provider's eventId so a redelivered event is applied at most once.
+model PaymentWebhookEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  eventId    String   @unique @db.VarChar(255)
+  eventType  String   @db.VarChar(64)
+  paymentId  String?  @db.Uuid
+  /// What processing decided, e.g. PAYMENT_SUCCESS, OUT_OF_ORDER, AMOUNT_MISMATCH.
+  outcome    String   @db.VarChar(40)
+  receivedAt DateTime @default(now()) @db.Timestamptz(6)
+
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([paymentId])
+  @@map("payment_webhook_events")
 }
