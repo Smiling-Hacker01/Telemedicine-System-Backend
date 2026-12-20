@@ -106,10 +106,18 @@ cd health-system
 npm install
 ```
 
-### Step 2: Start PostgreSQL & Redis Services
-Isolated containers run on non-conflicting dedicated host ports (`5434` for PostgreSQL, `6380` for Redis):
+### Step 2: Start PostgreSQL, Redis, Mailpit and Object Storage
+Isolated containers run on non-conflicting dedicated host ports:
+
+| Service | Container | Host port(s) | Used for |
+| :--- | :--- | :--- | :--- |
+| PostgreSQL 16 | `amrutam_postgres` | `5434` | data |
+| Redis 7 | `amrutam_redis` | `6380` | cache, rate limits, job queue (BullMQ), dev SMS outbox |
+| Mailpit | `amrutam_mailpit` | `1026` (SMTP), `8026` (web UI) | every email sent in development lands here: http://localhost:8026 |
+| SeaweedFS (S3 API) | `amrutam_s3` | `9002` | file uploads; credentials in `docker/seaweedfs/s3.json` (development only) |
+
 ```bash
-docker compose up -d postgres redis
+docker compose up -d postgres redis mailpit s3
 ```
 Verify container health:
 ```bash
@@ -130,10 +138,12 @@ npm run db:migrate:deploy
 npm run db:seed
 ```
 
-### Step 5: Start the Development Server
+### Step 5: Start the Development Server and the Job Worker
 ```bash
-npm run dev
+npm run dev          # API
+npm run dev:worker   # background jobs: email, SMS, booking expiry, upload cleanup
 ```
+The API only enqueues work; the worker (`src/worker.ts`, `node dist/worker.js` in production, the `worker` service in `docker-compose.yml`) runs it. Unpaid bookings expire only while a worker is running. Outside production both processes create the storage bucket if it is missing.
 
 The application will start with the following endpoints:
 - **API Base URL**: `http://localhost:3000/api/v1`
@@ -163,7 +173,7 @@ The application will start with the following endpoints:
 | `AUTH_RATE_LIMIT_MAX_PER_MINUTE` | Per-IP (and per-email for login) limit on credential endpoints | `10` |
 | `AUTH_STATE_CACHE_TTL_SEC` | How long a user's active/role/token-version state is cached (0 disables) | `30` |
 | `PAYMENT_HOLD_MINUTES` | How long an unpaid booking holds its slot before it expires | `15` |
-| `BOOKING_MAINTENANCE_INTERVAL_SEC` | How often the in-process job expires unpaid bookings and purges old idempotency records (0 disables) | `60` |
+| `BOOKING_MAINTENANCE_INTERVAL_SEC` | How often the worker expires unpaid bookings and purges old idempotency records (0 disables) | `60` |
 | `DATA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key (64 hex characters) | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
 | `PRESCRIPTION_SIGNING_KEY` | HMAC-SHA256 key for prescription signatures (v2). Start-up fails if it, or any other secret, equals another secret | Min 32 characters |
 | `MFA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key for TOTP secrets | `fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210` (must differ from `DATA_ENCRYPTION_KEY`) |
@@ -171,6 +181,16 @@ The application will start with the following endpoints:
 | `PAYMENT_WEBHOOK_TOLERANCE_SEC` | Maximum age (either direction) of a webhook timestamp | `300` |
 | `METRICS_TOKEN` | Bearer token Prometheus sends to `/metrics` (min 32 chars, distinct from other secrets). Unset: open in development, disabled in production | none |
 | `ENABLE_API_DOCS` | Serve Swagger UI and `/docs/json` | `true` outside production, `false` in production |
+| `JOB_CONCURRENCY` / `JOB_MAX_ATTEMPTS` | Jobs one worker runs at once / attempts before a job is dead-lettered (retries back off 5 s, 10 s, 20 s, ...) | `5` / `5` |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASSWORD` | Outgoing mail server (auth only when user and password are both set) | `localhost` / `1025` (`1026` for the compose Mailpit) / `false` |
+| `MAIL_FROM` | Sender of every email | `Amrutam <no-reply@amrutam.local>` |
+| `SMS_PROVIDER` / `SMS_RATE_LIMIT_PER_HOUR` | SMS adapter (`dev` writes to the Redis list `sms:outbox`) / messages per number per hour | `dev` / `5` |
+| `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` | S3 API endpoint (omit for AWS) / endpoint clients reach, used to sign upload and download URLs when it differs (e.g. inside Docker) | `http://localhost:9002` / none |
+| `S3_REGION` / `S3_BUCKET` / `S3_FORCE_PATH_STYLE` | Bucket location and addressing (path style for SeaweedFS/MinIO) | `ap-south-1` / `amrutam-files` / `false` |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Storage credentials (required) | none |
+| `FILE_UPLOAD_URL_TTL_SEC` / `FILE_DOWNLOAD_URL_TTL_SEC` | Lifetime of a presigned upload form / download link | `300` / `300` |
+| `FILE_PENDING_TTL_MIN` | How long an upload may stay unfinished before cleanup deletes it | `60` |
+| `SENTRY_DSN` / `SENTRY_ENVIRONMENT` | Error reporting (off unless the DSN is set; 5xx and dead-lettered jobs only, scrubbed of PII/PHI) | none / `NODE_ENV` |
 | `PAYMENT_PROVIDER` | Payment adapter; only `mock` exists until the real gateway lands. With `mock` outside production, a sandbox endpoint can complete payments | `mock` |
 
 ---

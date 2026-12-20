@@ -65,4 +65,15 @@ Status: `open`, `in progress`, `partial` (the regression test passes; part of th
 
 **Found and fixed outside the register (Phase 6):** the payment webhook inserted its idempotency row (whose foreign key takes a `KEY SHARE` lock on the payment) *before* locking the slot, inverting the slot → consultation → payment lock order. Against a cancellation or the expiry job (slot held, then payment `FOR UPDATE`) this deadlocked; Postgres logged about one deadlock per full test run, and retries usually hid it. The webhook now takes all three locks first. Regression: `payments.integration › a webhook takes the slot lock before touching the payment` (fails at ~650 ms lock wait on the old order, passes in < 300 ms). Deadlocks in three full runs after the fix: 0.
 
+**Phase 8 (platform foundations):** no register bug; one found on the way. P8-01: unscoped lists (`/admin/doctors`, `/admin/bookings`, dashboard, audit logs, doctor search) returned 500 when an account was deleted between Prisma's page query and its `include` query; they now read in one snapshot. Regression: `phase8-platform › P8-01` (fails without the snapshot). `SHOW_KNOWN_BUGS=1 npx vitest run tests/regression` passes 71/71.
+
+| Phase 8 component | Tests |
+| :--- | :--- |
+| Jobs (BullMQ worker, retries, dead letters, dedup, delays, schedules, graceful drain) | `jobs.integration` (real Redis), `phase8-core` (inline queue, handlers) |
+| Email (templates, SMTP to Mailpit, SMTP failure → retry → dead letter) | `phase8-core`, `jobs.integration` |
+| SMS (E.164, per-number hourly limit, outbox) | `phase8-core`, `jobs.integration` |
+| Files (presigned POST, magic bytes, size, BOLA, cap, cleanup, 503s) | `files.integration`, `object-storage.integration` (real SeaweedFS), `phase8-core`, leak scanner |
+| PDF (Devanagari text layer, embedded fonts, pagination) | `pdf-renderer` |
+| Sentry (scrubbing, 5xx only) | `phase8-core`, `sentry.integration` (fake endpoint) |
+
 **Register closed (Phase 7):** all 53 audited bugs are fixed. No `knownBug` remains, and `SHOW_KNOWN_BUGS=1 npx vitest run tests/regression` passes 70/70. QA-08 stays marked partial only because the real payment gateway checkout is the Phase 12 feature; its bug (no way to learn a payment's status) is fixed. Phases 8–13 are the audit-gap features.

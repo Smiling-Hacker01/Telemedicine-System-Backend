@@ -129,3 +129,29 @@ sum(increase(amrutam_consultation_bookings_total[1h]))
 - **Remediation**:
   - Re-synchronize the webhook signing secret with the payment provider portal.
   - Check correlation ID logs in Grafana Loki: `{app="amrutam"} |= "Invalid webhook signature"`.
+
+### Runbook 4: Background Jobs Failing or Not Running
+- **Symptom**: emails or SMS not arriving; unpaid bookings not expiring; `Job gave up` log lines; Sentry events tagged `job`.
+- **Model**: the API enqueues on the BullMQ queue `amrutam-jobs` (Redis keys `${REDIS_KEY_PREFIX}bull:amrutam-jobs:*`); one or more worker processes (`node dist/worker.js`) run the jobs. A job is retried `JOB_MAX_ATTEMPTS` times with exponential backoff (5 s, 10 s, 20 s, ...). A bad payload, a refused recipient or another 4xx outcome fails at once. A job that gives up stays in the queue's failed set (the dead letters) for 7 days; completed jobs are kept for 1 hour.
+- **Diagnosis**:
+  1. Is a worker running? Its log shows `Job worker started`; recurring schedules exist: `redis-cli KEYS "amrutam:bull:amrutam-jobs:repeat:*"` → `bookings.maintenance`, `files.cleanup`.
+  2. Backlog and dead letters: `redis-cli LLEN amrutam:bull:amrutam-jobs:wait`, `redis-cli ZCARD amrutam:bull:amrutam-jobs:failed`.
+  3. Why a job failed: `redis-cli HGET amrutam:bull:amrutam-jobs:<jobId> failedReason` (payloads may hold an email address or phone number: treat as personal data).
+- **Remediation**:
+  - Start or scale workers (they share the queue; schedules are created once whatever the number of workers).
+  - SMTP down: fix the server; failed jobs can be retried from code (`(await queue.getJob(id)).retry()`) once it is back.
+  - Stopping: send SIGTERM; the worker finishes running jobs, then exits.
+
+### Runbook 5: File Uploads Failing
+- **Flow**: `POST /api/v1/files/uploads` → the client POSTs the file straight to object storage with the returned form → `POST /api/v1/files/:id/complete` checks size and content type (magic bytes) → `READY`. Downloads are 5-minute signed links issued after an access check and audited (`FILE_DOWNLOAD_URL_ISSUED`).
+- **Symptoms and causes**:
+  - `503 SERVICE_UNAVAILABLE` from the files API: object storage unreachable or slow (connect timeout 5 s, request timeout 30 s, 3 attempts). Check `S3_ENDPOINT` and the storage service.
+  - Storage answers `403` to the upload form: the form expired (`FILE_UPLOAD_URL_TTL_SEC`), or the client changed a signed field (key, `Content-Type`).
+  - Storage answers `400 EntityTooLarge`: the file is larger than the declared `sizeBytes`.
+  - `409 UPLOAD_INCOMPLETE` on complete: the file never reached storage. `422 FILE_REJECTED`: the bytes are not the declared type (the object is deleted).
+  - `429` on start: the user has 20 unfinished uploads; they expire after `FILE_PENDING_TTL_MIN`.
+- **Housekeeping**: the `files.cleanup` job (every 5 minutes) deletes objects of uploads left unfinished; a row whose object cannot be deleted stays `PENDING` and is retried. In production, also give the bucket a lifecycle rule as a backstop, block public access, and grant the app only object read/write/delete (no bucket administration).
+
+### Runbook 6: Error Reports (Sentry)
+- Off unless `SENTRY_DSN` is set. Only server faults are reported: 5xx responses (tagged with the route pattern, method and correlation id, user by id only) and jobs that gave up.
+- Events carry no request body, query string, cookies or credentials; messages are cut to their first line (database errors can quote data). Find the full context in the logs by correlation id.

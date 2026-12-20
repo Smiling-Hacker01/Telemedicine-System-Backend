@@ -351,6 +351,59 @@ The same Definition of Done (Section 1) applies to every feature here. Each feat
 | Error tracking | Optional **Sentry** SDK, on only when `SENTRY_DSN` is set; PHI scrubbed by `beforeSend` | Off in tests | The scrubber removes the redaction-list keys |
 | Clock | `Clock` interface (introduced in Phase 3) used by every job | Fake clock in tests | — |
 
+**As built (2026-12-20)**
+- **Jobs:** BullMQ 6 on the existing Redis, under `${REDIS_KEY_PREFIX}bull`, with a dedicated connection.
+  - Job definitions with zod payloads (`src/infrastructure/jobs/definitions.ts`): `email.send`, `sms.send`, `bookings.maintenance`, `files.cleanup`. Payloads are checked when enqueued and again when run.
+  - `JobQueue` interface (the plan's `JobRunner`) with `BullMqJobQueue` (production) and `InlineJobQueue` (tests: same retry and dead-letter rules, no delay). `getJobQueue()` / `setJobQueue()` give one process-wide queue.
+  - `JOB_MAX_ATTEMPTS` attempts with exponential backoff (5 s, 10 s, 20 s, ...). A bad payload or a 4xx outcome (invalid template variables, a refused number, a rate limit) fails at once (`PermanentJobError` → BullMQ `UnrecoverableError`), as do unknown job names.
+  - **Dead letters** are the queue's failed set: kept 7 days (at most 50,000), inspectable and retryable; completed jobs are kept 1 hour. A separate dead-letter queue was not built, because it would keep personal data (addresses in payloads) with no expiry. Each job that gives up is logged with id and name only, and reported to Sentry.
+  - Job ids (`[A-Za-z0-9._-]{1,200}`) deduplicate a unit of work.
+  - **Worker process** `src/worker.ts` (`npm run dev:worker`, `node dist/worker.js`, compose service `worker`, same image). It keeps `bookings.maintenance` (every `BOOKING_MAINTENANCE_INTERVAL_SEC`, removed at 0) and `files.cleanup` (every 5 min) scheduled with idempotent `upsertJobScheduler`, so the schedule exists once whatever the number of workers. On SIGTERM it finishes running jobs, then closes.
+  - The API no longer runs the in-process maintenance timer (`startBookingMaintenance` removed).
+- **Email:** `Mailer` → `SmtpMailer` (Nodemailer; 10 s connect and greeting, 20 s socket timeouts) and `MemoryMailer`.
+  - Templates in `src/templates/email/`: `email-verification`, `password-reset`, `booking-confirmed`, `booking-cancelled`. They are plain HTML in one shared layout (no MJML), and each has a strict variable schema: a missing, unknown or invalid variable throws, so no half-filled email goes out. Links must be http(s), every variable is HTML-escaped, times are formatted in the given IANA zone, and dates accept a `Date` or an ISO timestamp (job payloads are JSON).
+  - Subjects are fixed per template, so no name, date or clinical detail reaches a subject line.
+  - Mailpit 1.27 runs in compose (SMTP 1026, UI 8026) and in CI.
+- **SMS:** `SmsSender` → `DevSmsSender` (Redis list `sms:outbox`, last 1,000).
+  - Numbers are normalised to E.164, and a 10-digit Indian mobile number gains `+91`.
+  - Each number gets `SMS_RATE_LIMIT_PER_HOUR` messages; the counter key is a SHA-256 of the number, and the window is set atomically with its expiry.
+  - The production provider waits for the open item in Section 8.
+- **Files:** `ObjectStorage` → `S3ObjectStorage` (AWS SDK v3).
+  - **Deviations:** **SeaweedFS 4.58** stands in for MinIO, whose images cannot be pulled here; it speaks the same S3 API, and the adapter is endpoint-agnostic. Uploads use a **presigned POST policy** instead of a presigned PUT, because the policy lets storage itself enforce `content-length-range 1..sizeBytes`, the exact `Content-Type` and the key.
+  - API: `POST /files/uploads` (201, file plus form), `POST /files/:id/complete`, `GET /files/:id` and `GET /files/:id/download` (a signed 5-minute link, `Cache-Control: no-store`, audited).
+  - Purposes: `doctor-verification` (PDF, PNG or JPEG, 10 MB, doctors) and `consultation-attachment` (PDF, PNG, JPEG or WebP, 20 MB, patients and doctors).
+  - Object keys are `<purpose>/<uuid>`; the filename is display-only (no slashes or control characters, at most 200 characters) and goes out as an RFC 5987 `Content-Disposition`.
+  - Completion checks the stored size and the **magic bytes** against the declared type. On a mismatch it deletes the object and marks the file `REJECTED` (422). It is idempotent once `READY`, and refused after the upload window closes.
+  - Owner or admin only; everyone else gets a 404. A user may have at most 20 unfinished uploads, enforced under a per-user advisory lock, so concurrent requests cannot exceed it.
+  - Audits: `FILE_UPLOAD_STARTED`, `FILE_UPLOAD_COMPLETED`, `FILE_UPLOAD_REJECTED`, `FILE_DOWNLOAD_URL_ISSUED`.
+  - Storage errors become `503`. The SDK's default is no timeout at all, so the client now sets a 5 s connect and 30 s request timeout, 3 attempts. The SDK only *warns* on a request timeout unless `throwOnRequestTimeout` is set; a test against a server that never answers caught this.
+  - **Cleanup:** `files.cleanup` deletes objects of uploads unfinished 1 minute past `expiresAt`, then marks them `EXPIRED`. A failed delete leaves the row `PENDING` for the next run. Completion only succeeds before `expiresAt`, so the two never act on the same file.
+  - Outside production the API and the worker create the bucket at start-up if it is missing.
+  - Table `file_uploads` (migration `20261223090000_file_uploads`). Consumers come in Phases 9, 11 and 12.
+- **PDF:** `renderPdf(spec)` (PDFKit 0.21) with embedded, subset Noto Sans and Noto Sans Devanagari (OFL, in `assets/fonts`, copied into the image). Text is split into script runs, so mixed English and Hindi lines use the right font.
+  - Tests read the text layer back with pdfjs and check both scripts, the metadata and multi-page flow.
+  - **Limitation:** words with a reph or an i-matra (e.g. पर्चा, पिएं) are shaped correctly on the page, but PDFKit writes their *text layer* in glyph order, so copy-paste and search of those words come out reordered. If searchable Hindi matters for prescriptions (Phase 12), revisit with a HarfBuzz-based renderer.
+- **Sentry:** `@sentry/node` **10** (11 pulls in bundler plugins with vulnerable `glob`/`minimatch`), on only with `SENTRY_DSN`.
+  - Errors only: no tracing and no default integrations that attach request data.
+  - Reports 5xx responses (tags: route pattern, method, correlation id; the user by id only) and jobs that gave up.
+  - `scrubEvent`:
+    - keeps only safe headers and the URL path;
+    - drops bodies, query strings and cookies;
+    - redacts extras, contexts and breadcrumbs with the QA-47 redactor;
+    - cuts messages to their first line, because Prisma validation errors quote the data.
+  - Tested end to end against a local fake Sentry endpoint, including that a 4xx is not reported.
+- **Clock:** `Clock` / `systemClock` / `FixedClock` in `src/shared/time/clock.ts`, used by the files service; jobs that decide by time take it.
+- **Found on the way (P8-01):** unscoped lists (`/admin/doctors`, `/admin/bookings`, the admin dashboard, `/admin/audit-logs`, public doctor search) load each row's account with a second Prisma query. A user deleted in between made the required relation null, and the request failed with **500** ("Inconsistent query result"; reproduced 285 times in 8 s under churn); the count could also disagree with the page. They now read in one REPEATABLE READ snapshot (`SNAPSHOT_READ`), which also makes the dashboard figures agree with each other. Regression: `phase8-platform › P8-01`.
+- **Also:**
+  - CI runs Mailpit (a service) and SeaweedFS (started after checkout, because it needs the repository's credentials file).
+  - The coverage thresholds are raised to the Section 6 bar (lines, functions and statements 85 %, branches 80 %).
+  - `docker-compose.yml` lost the obsolete `version` key and shares one environment block between `app` and `worker`.
+  - **Open:** `npm audit --omit=dev` reports advisories that Phase 8 does not introduce:
+    - `zod < 4`: memory exhaustion on oversized constrained collections. The fix is a Zod 4 migration across the codebase; Fastify's 1 MB body limit mitigates it meanwhile.
+    - `@fastify/static` through `@fastify/swagger-ui` 5 (fixed in 6).
+    - `glob`/`minimatch` through swagger-ui.
+    - `deepmerge-ts`/`effect` through `@prisma/config` (Prisma 7).
+
 ### Phase 9: Identity and self-verification (decision D1)
 
 - **Everyone verifies their email.** `isEmailVerified` becomes real. Registration sends a verification link (single-use token, stored hashed, 24 h expiry, resend rate-limited). Unverified accounts **can log in** but **can't book** (patients) or **submit credentials** (doctors).
@@ -475,6 +528,10 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | Swagger UI and `/docs/json` are off in production unless `ENABLE_API_DOCS=true` | 7 |
 | Unknown URLs (`404`) and `/metrics` count against the rate limit | 7 |
 | `docs/api/openapi.json` uses named components (`$ref`) and relative servers; regenerate with `npm run openapi:generate` | 7 |
+| New files API: `POST /files/uploads` → POST the file to storage with the returned form (`fields` first, the file last as `file`) → `POST /files/:id/complete`; `GET /files/:id`, `GET /files/:id/download` (signed link, 5 min). New codes `UPLOAD_INCOMPLETE` (409), `FILE_REJECTED` (422), `FILE_NOT_AVAILABLE` (409) | 8 |
+| Unpaid-booking expiry and idempotency purging run in the job worker (`node dist/worker.js`), not the API: deploy at least one worker | 8 |
+| New required env vars `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`; new optional `JOB_*`, `SMTP_*`, `MAIL_FROM`, `SMS_*`, `S3_*`, `FILE_*`, `SENTRY_*` (see README) | 8 |
+| Admin lists, the dashboard and doctor search read in one snapshot: `meta.total` always matches the page it came with | 8 |
 
 ---
 
