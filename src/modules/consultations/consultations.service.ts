@@ -1,112 +1,120 @@
-import { ConsultationStatus, UserRole, AuditOutcome } from "@prisma/client";
+import {
+  ConsultationStatus,
+  UserRole,
+  AuditOutcome,
+  Prisma,
+} from "@prisma/client";
 import { prisma } from "../../config/database.js";
 import { auditService } from "../../shared/security/audit.service.js";
 import {
-  ConflictError,
+  ConcurrencyConflictError,
   NotFoundError,
   ForbiddenError,
+  InvalidStateTransitionError,
 } from "../../shared/errors/app-error.js";
 import { UpdateConsultationStatusInput } from "./consultations.schemas.js";
+import { canTransition } from "./state-machine.js";
+import {
+  consultationLifecycle,
+  ConsultationLifecycleService,
+  type RequestMeta,
+} from "./consultation-lifecycle.service.js";
 
-const VALID_TRANSITIONS: Record<ConsultationStatus, ConsultationStatus[]> = {
-  [ConsultationStatus.PENDING_PAYMENT]: [
-    ConsultationStatus.SCHEDULED,
-    ConsultationStatus.CANCELLED,
-  ],
-  [ConsultationStatus.SCHEDULED]: [
-    ConsultationStatus.IN_PROGRESS,
-    ConsultationStatus.CANCELLED,
-    ConsultationStatus.NO_SHOW,
-  ],
-  [ConsultationStatus.IN_PROGRESS]: [
-    ConsultationStatus.COMPLETED,
-    ConsultationStatus.CANCELLED,
-  ],
-  [ConsultationStatus.COMPLETED]: [],
-  [ConsultationStatus.CANCELLED]: [],
-  [ConsultationStatus.NO_SHOW]: [],
-};
+type RequestingUser = { userId: string; role: UserRole };
 
 export class ConsultationsService {
+  constructor(
+    private lifecycle: ConsultationLifecycleService = consultationLifecycle,
+  ) {}
+
   async updateStatus(
     consultationId: string,
-    requestingUser: { userId: string; role: UserRole },
+    requestingUser: RequestingUser,
     input: UpdateConsultationStatusInput,
-    clientIp?: string,
-    userAgent?: string,
-    correlationId?: string,
+    meta: RequestMeta = {},
   ) {
     const consultation = await prisma.consultation.findUnique({
       where: { id: consultationId },
-      include: { doctor: true },
+      include: { doctor: { select: { userId: true } } },
     });
-
     if (!consultation) {
       throw new NotFoundError("Consultation", consultationId);
     }
 
-    // Role check: only assigned doctor or admin can change lifecycle to IN_PROGRESS, COMPLETED, NO_SHOW
     const isAssignedDoctor =
       consultation.doctor.userId === requestingUser.userId;
     const isAdmin = requestingUser.role === UserRole.ADMIN;
-
     if (!isAssignedDoctor && !isAdmin) {
       throw new ForbiddenError(
         "Only the assigned doctor or administrator can modify the consultation state",
       );
     }
 
-    const currentStatus = consultation.status;
-    const nextStatus = input.status;
-
-    // Check valid state transition
-    const allowed = VALID_TRANSITIONS[currentStatus];
-    if (!allowed || !allowed.includes(nextStatus)) {
-      throw new ConflictError(
-        `Invalid consultation state transition from '${currentStatus}' to '${nextStatus}'. Allowed transitions: [${allowed?.join(", ") || "none"}]`,
+    // QA-07: cancelling here does exactly what the cancel endpoint does.
+    if (input.status === ConsultationStatus.CANCELLED) {
+      return this.lifecycle.cancel(
+        consultationId,
+        requestingUser,
+        input.cancellationReason!,
+        meta,
       );
     }
 
-    const data: {
-      status: ConsultationStatus;
-      actualStartTime?: Date;
-      actualEndTime?: Date;
-      notes?: string;
-    } = {
-      status: nextStatus,
-      notes:
-        input.notes !== undefined
-          ? input.notes
-          : consultation.notes || undefined,
-    };
+    const from = consultation.status;
+    const to = input.status;
+    const check = canTransition(from, to, requestingUser.role, {
+      overrideReason: input.overrideReason,
+    });
+    if (!check.ok) throw new InvalidStateTransitionError(check.reason);
 
+    const now = new Date();
+    const data: Prisma.ConsultationUpdateManyMutationInput = { status: to };
+    if (input.notes !== undefined) data.notes = input.notes;
     if (
-      nextStatus === ConsultationStatus.IN_PROGRESS &&
+      to === ConsultationStatus.IN_PROGRESS &&
       !consultation.actualStartTime
     ) {
-      data.actualStartTime = new Date();
+      data.actualStartTime = now;
     }
+    if (to === ConsultationStatus.COMPLETED) data.actualEndTime = now;
+    if (to === ConsultationStatus.SCHEDULED) data.paymentDueAt = null;
 
-    if (nextStatus === ConsultationStatus.COMPLETED) {
-      data.actualEndTime = new Date();
-    }
-
-    const updated = await prisma.consultation.update({
-      where: { id: consultationId },
+    // Compare-and-set on the status read above: a concurrent change (a
+    // payment, a cancellation, another doctor click) makes this a 409 rather
+    // than a lost update.
+    const { count } = await prisma.consultation.updateMany({
+      where: { id: consultationId, status: from },
       data,
     });
+    if (count === 0) {
+      throw new ConcurrencyConflictError(
+        "The consultation changed while it was being updated. Reload and retry.",
+      );
+    }
+    const updated = await prisma.consultation.findUniqueOrThrow({
+      where: { id: consultationId },
+    });
 
+    const overridden =
+      from === ConsultationStatus.PENDING_PAYMENT &&
+      to === ConsultationStatus.SCHEDULED;
     await auditService.record({
       actorId: requestingUser.userId,
       actorRole: requestingUser.role,
-      action: `CONSULTATION_STATUS_${nextStatus}`,
+      action: overridden
+        ? "CONSULTATION_PAYMENT_OVERRIDDEN"
+        : `CONSULTATION_STATUS_${to}`,
       resourceType: "Consultation",
       resourceId: consultationId,
       outcome: AuditOutcome.SUCCESS,
-      ipAddress: clientIp,
-      userAgent,
-      correlationId,
-      metadata: { previousStatus: currentStatus, newStatus: nextStatus },
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      correlationId: meta.correlationId,
+      metadata: {
+        previousStatus: from,
+        newStatus: to,
+        ...(overridden ? { overrideReason: input.overrideReason } : {}),
+      },
     });
 
     return updated;
@@ -114,7 +122,7 @@ export class ConsultationsService {
 
   async getConsultation(
     consultationId: string,
-    requestingUser: { userId: string; role: UserRole },
+    requestingUser: RequestingUser,
   ) {
     const consultation = await prisma.consultation.findUnique({
       where: { id: consultationId },
@@ -133,7 +141,6 @@ export class ConsultationsService {
       throw new NotFoundError("Consultation", consultationId);
     }
 
-    // Object-level permission check
     const isPatient = consultation.patientId === requestingUser.userId;
     const isDoctor = consultation.doctor.userId === requestingUser.userId;
     const isAdmin = requestingUser.role === UserRole.ADMIN;

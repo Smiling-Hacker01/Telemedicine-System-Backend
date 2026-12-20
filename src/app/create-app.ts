@@ -18,6 +18,7 @@ import {
 import { errorHandler, notFoundHandler } from "./error-handler.js";
 import { registerRoutes } from "./register-routes.js";
 import { httpRequestDurationHistogram } from "../infrastructure/observability/metrics.js";
+import { idempotencyOnSend } from "../shared/middleware/idempotency.middleware.js";
 
 /** One registered route, recorded for introspection (tests, docs tooling). */
 export interface RouteTableEntry {
@@ -60,6 +61,9 @@ export async function createApp(): Promise<FastifyInstance> {
 
   // 1. Correlation ID
   app.addHook("onRequest", correlationIdMiddleware);
+
+  // Completes or releases idempotency reservations (see idempotencyMiddleware).
+  app.addHook("onSend", idempotencyOnSend);
 
   // 2. Metrics & Request Latency Tracker
   app.addHook("onRequest", async (request: FastifyRequest) => {

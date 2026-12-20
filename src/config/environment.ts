@@ -73,6 +73,17 @@ const environmentSchema = z.object({
   RATE_LIMIT_MAX_PER_MINUTE: z.coerce.number().default(120),
   AUTH_RATE_LIMIT_MAX_PER_MINUTE: z.coerce.number().default(10),
 
+  // Bookings
+  // An unpaid booking holds its slot for this long, then it is cancelled.
+  PAYMENT_HOLD_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+  // How often the in-process maintenance job runs (0 disables it).
+  BOOKING_MAINTENANCE_INTERVAL_SEC: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(3600)
+    .default(60),
+
   // Payment Webhook
   PAYMENT_WEBHOOK_SECRET: z.string().min(32),
   PAYMENT_PROVIDER: z.string().default("mock"),

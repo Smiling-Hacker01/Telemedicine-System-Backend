@@ -107,3 +107,39 @@ export class ServiceUnavailableError extends AppError {
     super(503, "SERVICE_UNAVAILABLE", message);
   }
 }
+
+export class DoctorNotVerifiedError extends AppError {
+  constructor(
+    message = "This doctor is not yet verified and cannot accept bookings",
+  ) {
+    super(409, "DOCTOR_NOT_VERIFIED", message);
+  }
+}
+
+export class DoctorProfileRequiredError extends AppError {
+  constructor(message = "Create your doctor profile first") {
+    super(404, "DOCTOR_PROFILE_REQUIRED", message);
+  }
+}
+
+export class SlotUnavailableError extends AppError {
+  constructor(
+    message = "This slot is no longer available. Please choose another.",
+  ) {
+    super(409, "SLOT_UNAVAILABLE", message);
+  }
+}
+
+export class InvalidStateTransitionError extends AppError {
+  constructor(message: string) {
+    super(409, "INVALID_STATE_TRANSITION", message);
+  }
+}
+
+export class IdempotencyInProgressError extends AppError {
+  constructor(
+    message = "A request with this Idempotency-Key is still being processed. Retry shortly.",
+  ) {
+    super(409, "IDEMPOTENCY_IN_PROGRESS", message);
+  }
+}

@@ -206,6 +206,7 @@ async function main() {
       patientId: patient1.id,
       doctorId: demoDoctor.id,
       slotId: bookedSlot.id,
+      activeSlotId: bookedSlot.id,
       status: ConsultationStatus.COMPLETED,
       scheduledStartTime: demoSlotStart,
       scheduledEndTime: demoSlotEnd,

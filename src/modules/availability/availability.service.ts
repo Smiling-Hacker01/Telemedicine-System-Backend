@@ -1,7 +1,17 @@
-import { SlotStatus, AuditOutcome } from "@prisma/client";
+import {
+  SlotStatus,
+  AuditOutcome,
+  type AvailabilitySlot,
+} from "@prisma/client";
+import { prisma } from "../../config/database.js";
+import {
+  TX_LIMITS,
+  withTransactionRetry,
+} from "../../shared/db/transaction-retry.js";
 import {
   availabilityRepository,
   AvailabilityRepository,
+  type SlotWindow,
 } from "./availability.repository.js";
 import {
   doctorsRepository,
@@ -13,6 +23,7 @@ import {
   ConflictError,
   NotFoundError,
   ForbiddenError,
+  DoctorProfileRequiredError,
 } from "../../shared/errors/app-error.js";
 import {
   CreateSlotInput,
@@ -20,17 +31,27 @@ import {
   QuerySlotsInput,
 } from "./availability.schemas.js";
 
+export interface BulkCreateResult {
+  created: number;
+  reactivated: number;
+  skipped: number;
+  slots: AvailabilitySlot[];
+}
+
 export class AvailabilityService {
   constructor(
     private repo: AvailabilityRepository = availabilityRepository,
     private docRepo: DoctorsRepository = doctorsRepository,
   ) {}
 
-  async createSlot(userId: string, input: CreateSlotInput) {
+  private async doctorIdFor(userId: string): Promise<string> {
     const doctor = await this.docRepo.findByUserId(userId);
-    if (!doctor) {
-      throw new NotFoundError("Doctor profile");
-    }
+    if (!doctor) throw new DoctorProfileRequiredError();
+    return doctor.id;
+  }
+
+  async createSlot(userId: string, input: CreateSlotInput) {
+    const doctorId = await this.doctorIdFor(userId);
 
     const start = new Date(input.startTime);
     const end = new Date(input.endTime);
@@ -48,91 +69,109 @@ export class AvailabilityService {
       );
     }
 
-    const overlapping = await this.repo.findOverlappingSlot(
-      doctor.id,
-      start,
-      end,
+    const placement = await withTransactionRetry(() =>
+      prisma.$transaction(async (tx) => {
+        await this.repo.lockDoctorSchedule(tx, doctorId);
+        return this.repo.placeSlot(tx, doctorId, {
+          startTime: start,
+          endTime: end,
+        });
+      }, TX_LIMITS),
     );
-    if (overlapping) {
+
+    if (placement.kind === "overlap") {
       throw new ConflictError(
         "This slot overlaps with an existing availability slot for the doctor",
       );
     }
 
-    const slot = await this.repo.createSlot({
-      doctorId: doctor.id,
-      startTime: start,
-      endTime: end,
-    });
-
     await auditService.record({
       actorId: userId,
       actorRole: "DOCTOR",
-      action: "AVAILABILITY_SLOT_CREATED",
+      action:
+        placement.kind === "reactivated"
+          ? "AVAILABILITY_SLOT_REOPENED"
+          : "AVAILABILITY_SLOT_CREATED",
       resourceType: "AvailabilitySlot",
-      resourceId: slot.id,
+      resourceId: placement.slot.id,
       outcome: AuditOutcome.SUCCESS,
       metadata: {
-        doctorId: doctor.id,
+        doctorId,
         startTime: start.toISOString(),
         endTime: end.toISOString(),
       },
     });
 
-    return slot;
+    return placement.slot;
   }
 
-  async bulkCreateSlots(userId: string, input: BulkCreateSlotsInput) {
-    const doctor = await this.docRepo.findByUserId(userId);
-    if (!doctor) {
-      throw new NotFoundError("Doctor profile");
-    }
-
-    const slotsToInsert: Array<{
-      doctorId: string;
-      startTime: Date;
-      endTime: Date;
-      status: SlotStatus;
-    }> = [];
+  /** The future windows a bulk request describes, in order. */
+  static bulkWindows(
+    input: BulkCreateSlotsInput,
+    now = new Date(),
+  ): SlotWindow[] {
+    const windows: SlotWindow[] = [];
     const baseDate = new Date(`${input.date}T00:00:00.000Z`);
-
-    let currentMinutes = input.startHour * 60;
     const endMinutes = input.endHour * 60;
-
-    while (currentMinutes + input.slotDurationMinutes <= endMinutes) {
-      const slotStart = new Date(
-        baseDate.getTime() + currentMinutes * 60 * 1000,
-      );
-      const slotEnd = new Date(
-        slotStart.getTime() + input.slotDurationMinutes * 60 * 1000,
-      );
-
-      if (slotStart > new Date()) {
-        const overlapping = await this.repo.findOverlappingSlot(
-          doctor.id,
-          slotStart,
-          slotEnd,
-        );
-        if (!overlapping) {
-          slotsToInsert.push({
-            doctorId: doctor.id,
-            startTime: slotStart,
-            endTime: slotEnd,
-            status: SlotStatus.AVAILABLE,
-          });
-        }
-      }
-
-      currentMinutes += input.slotDurationMinutes + input.bufferMinutes;
+    for (
+      let m = input.startHour * 60;
+      m + input.slotDurationMinutes <= endMinutes;
+      m += input.slotDurationMinutes + input.bufferMinutes
+    ) {
+      const startTime = new Date(baseDate.getTime() + m * 60_000);
+      if (startTime <= now) continue;
+      windows.push({
+        startTime,
+        endTime: new Date(
+          startTime.getTime() + input.slotDurationMinutes * 60_000,
+        ),
+      });
     }
+    return windows;
+  }
 
-    if (slotsToInsert.length === 0) {
+  async bulkCreateSlots(
+    userId: string,
+    input: BulkCreateSlotsInput,
+  ): Promise<BulkCreateResult> {
+    const doctorId = await this.doctorIdFor(userId);
+    const windows = AvailabilityService.bulkWindows(input);
+    if (windows.length === 0) {
       throw new ValidationError(
-        "No valid future slots could be generated with the provided parameters and existing schedule",
+        "No future slots fit the given date, hours and duration",
       );
     }
 
-    const count = await this.repo.createManySlots(slotsToInsert);
+    const result = await withTransactionRetry(() =>
+      prisma.$transaction(
+        async (tx) => {
+          await this.repo.lockDoctorSchedule(tx, doctorId);
+          const out: BulkCreateResult = {
+            created: 0,
+            reactivated: 0,
+            skipped: 0,
+            slots: [],
+          };
+          for (const w of windows) {
+            const p = await this.repo.placeSlot(tx, doctorId, w);
+            if (p.kind === "overlap") {
+              out.skipped++;
+            } else {
+              out[p.kind]++;
+              out.slots.push(p.slot);
+            }
+          }
+          return out;
+        },
+        { ...TX_LIMITS, timeout: 15_000 },
+      ),
+    );
+
+    if (result.slots.length === 0) {
+      throw new ConflictError(
+        "Every generated slot overlaps your existing schedule",
+      );
+    }
 
     await auditService.record({
       actorId: userId,
@@ -141,13 +180,15 @@ export class AvailabilityService {
       resourceType: "AvailabilitySlot",
       outcome: AuditOutcome.SUCCESS,
       metadata: {
-        doctorId: doctor.id,
-        slotsCreatedCount: count,
+        doctorId,
         date: input.date,
+        created: result.created,
+        reactivated: result.reactivated,
+        skipped: result.skipped,
       },
     });
 
-    return { createdCount: count };
+    return result;
   }
 
   async getSlots(filters: QuerySlotsInput) {
@@ -159,30 +200,56 @@ export class AvailabilityService {
     });
   }
 
+  /**
+   * Withdraws an open slot. Runs under the slot row lock, so it cannot race a
+   * booking of the same slot (QA-25). Cancelling an already cancelled slot is
+   * a no-op.
+   */
   async cancelSlot(userId: string, slotId: string) {
-    const doctor = await this.docRepo.findByUserId(userId);
-    if (!doctor) {
-      throw new NotFoundError("Doctor profile");
+    const doctorId = await this.doctorIdFor(userId);
+
+    const { slot, changed } = await withTransactionRetry(() =>
+      prisma.$transaction(async (tx) => {
+        const current = await this.repo.lockById(tx, slotId);
+        if (!current) throw new NotFoundError("AvailabilitySlot", slotId);
+        if (current.doctorId !== doctorId) {
+          throw new ForbiddenError(
+            "You can only cancel your own availability slots",
+          );
+        }
+        if (current.status === SlotStatus.CANCELLED) {
+          return { slot: current, changed: false };
+        }
+        if (
+          current.status === SlotStatus.BOOKED ||
+          current.status === SlotStatus.HELD ||
+          (await this.repo.hasActiveBooking(tx, slotId))
+        ) {
+          throw new ConflictError(
+            "This slot is booked or being booked. Cancel the consultation instead.",
+          );
+        }
+        const updated = await tx.availabilitySlot.update({
+          where: { id: slotId },
+          data: { status: SlotStatus.CANCELLED, heldUntil: null },
+        });
+        return { slot: updated, changed: true };
+      }, TX_LIMITS),
+    );
+
+    if (changed) {
+      await auditService.record({
+        actorId: userId,
+        actorRole: "DOCTOR",
+        action: "AVAILABILITY_SLOT_CANCELLED",
+        resourceType: "AvailabilitySlot",
+        resourceId: slotId,
+        outcome: AuditOutcome.SUCCESS,
+        metadata: { doctorId },
+      });
     }
 
-    const slot = await this.repo.findById(slotId);
-    if (!slot) {
-      throw new NotFoundError("AvailabilitySlot", slotId);
-    }
-
-    if (slot.doctorId !== doctor.id) {
-      throw new ForbiddenError(
-        "You can only cancel your own availability slots",
-      );
-    }
-
-    if (slot.status === SlotStatus.BOOKED) {
-      throw new ConflictError(
-        "Cannot cancel a slot that is already booked. Cancel the consultation instead.",
-      );
-    }
-
-    return this.repo.updateSlotStatus(slotId, SlotStatus.CANCELLED);
+    return slot;
   }
 }
 

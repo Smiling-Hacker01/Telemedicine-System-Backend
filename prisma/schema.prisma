@@ -43,7 +43,13 @@ enum PaymentStatus {
   PENDING
   SUCCESS
   FAILED
+  REFUND_PENDING
   REFUNDED
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
 }
 
 enum AuditOutcome {
@@ -71,12 +77,13 @@ model User {
   createdAt           DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
 
-  profile       Profile?
-  doctor        Doctor?
-  consultations Consultation[] @relation("PatientConsultations")
-  prescriptions Prescription[] @relation("PatientPrescriptions")
-  auditLogs     AuditLog[]     @relation("UserAuditLogs")
-  refreshTokens RefreshToken[]
+  profile            Profile?
+  doctor             Doctor?
+  consultations      Consultation[]      @relation("PatientConsultations")
+  prescriptions      Prescription[]      @relation("PatientPrescriptions")
+  auditLogs          AuditLog[]          @relation("UserAuditLogs")
+  refreshTokens      RefreshToken[]
+  idempotencyRecords IdempotencyRecord[]
 
   @@index([email])
   @@index([role])
@@ -138,8 +145,9 @@ model AvailabilitySlot {
   createdAt DateTime   @default(now()) @db.Timestamptz(6)
   updatedAt DateTime   @updatedAt @db.Timestamptz(6)
 
-  doctor       Doctor        @relation(fields: [doctorId], references: [id], onDelete: Cascade)
-  consultation Consultation?
+  doctor        Doctor         @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  /// Every booking ever made for this slot; at most one is active (activeSlotId).
+  consultations Consultation[]
 
   @@unique([doctorId, startTime, endTime])
   @@index([doctorId, status, startTime])
@@ -152,7 +160,12 @@ model Consultation {
   bookingReference   String             @unique @db.VarChar(50)
   patientId          String             @db.Uuid
   doctorId           String             @db.Uuid
-  slotId             String             @unique @db.Uuid
+  slotId             String             @db.Uuid
+  /// Equals slotId while the booking is active, NULL once cancelled. The unique
+  /// index guarantees at most one active booking per slot (QA-49).
+  activeSlotId       String?            @unique @db.Uuid
+  /// An unpaid booking is cancelled after this time (PAYMENT_HOLD_MINUTES).
+  paymentDueAt       DateTime?          @db.Timestamptz(6)
   status             ConsultationStatus @default(PENDING_PAYMENT)
   consultationType   ConsultationType   @default(VIDEO)
   scheduledStartTime DateTime           @db.Timestamptz(6)
@@ -174,6 +187,7 @@ model Consultation {
 
   @@index([patientId, status])
   @@index([doctorId, status])
+  @@index([slotId])
   @@index([status, scheduledStartTime])
   @@index([bookingReference])
   @@map("consultations")
@@ -249,16 +263,22 @@ model AuditLog {
 }
 
 model IdempotencyRecord {
-  id           String   @id @default(uuid()) @db.Uuid
-  key          String   @unique @db.VarChar(255)
-  resourcePath String   @db.VarChar(255)
-  statusCode   Int
-  responseBody String   @db.Text
-  requestHash  String   @db.VarChar(64)
-  createdAt    DateTime @default(now()) @db.Timestamptz(6)
-  expiresAt    DateTime @db.Timestamptz(6)
+  id           String            @id @default(uuid()) @db.Uuid
+  /// Keys are scoped to the user who sent them (QA-16).
+  userId       String            @db.Uuid
+  key          String            @db.VarChar(255)
+  resourcePath String            @db.VarChar(255)
+  /// Reserved before the handler runs; COMPLETED once the response is stored.
+  status       IdempotencyStatus @default(IN_PROGRESS)
+  statusCode   Int?
+  responseBody String?           @db.Text
+  requestHash  String            @db.VarChar(64)
+  createdAt    DateTime          @default(now()) @db.Timestamptz(6)
+  expiresAt    DateTime          @db.Timestamptz(6)
 
-  @@index([key])
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
   @@index([expiresAt])
   @@map("idempotency_records")
 }

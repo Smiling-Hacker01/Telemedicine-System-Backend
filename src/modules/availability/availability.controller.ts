@@ -36,7 +36,7 @@ export class AvailabilityController {
 
     return reply.status(201).send({
       success: true,
-      message: `Successfully created ${result.createdCount} availability slots`,
+      message: `Created ${result.created}, re-opened ${result.reactivated} and skipped ${result.skipped} overlapping slots`,
       data: result,
       correlationId: request.correlationId,
     });

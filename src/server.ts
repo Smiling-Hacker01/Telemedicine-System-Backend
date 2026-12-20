@@ -3,6 +3,7 @@ import { env } from "./config/environment.js";
 import { logger } from "./config/logger.js";
 import { prisma } from "./config/database.js";
 import { closeRedis } from "./config/redis.js";
+import { startBookingMaintenance } from "./modules/bookings/booking-maintenance.js";
 
 async function bootstrap() {
   try {
@@ -26,11 +27,16 @@ async function bootstrap() {
       `Health check probe available at http://${env.HOST}:${env.PORT}/healthz`,
     );
 
+    const stopMaintenance = startBookingMaintenance();
+
     // Graceful Shutdown
     const shutdown = async (signal: string) => {
       logger.info(`Received ${signal}. Initiating graceful shutdown...`);
 
       try {
+        await stopMaintenance();
+        logger.info("Background jobs stopped");
+
         await app.close();
         logger.info("HTTP server closed");
 

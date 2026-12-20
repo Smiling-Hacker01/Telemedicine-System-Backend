@@ -5,7 +5,14 @@ import type {
   CreateBookingInput,
   QueryBookingsInput,
 } from "./bookings.schemas.js";
-import { saveIdempotentResponse } from "../../shared/middleware/idempotency.middleware.js";
+
+function requestMeta(request: FastifyRequest) {
+  return {
+    ipAddress: request.ip,
+    userAgent: request.headers["user-agent"],
+    correlationId: request.correlationId,
+  };
+}
 
 export class BookingsController {
   constructor(private service: BookingsService = bookingsService) {}
@@ -14,37 +21,19 @@ export class BookingsController {
     request: FastifyRequest<{ Body: CreateBookingInput }>,
     reply: FastifyReply,
   ) => {
-    const patientId = request.user!.userId;
-    const idempotencyKey = request.headers["idempotency-key"] as
-      string | undefined;
-
     const consultation = await this.service.createBooking(
-      patientId,
+      request.user!.userId,
       request.body,
-      idempotencyKey,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      requestMeta(request),
     );
 
-    const responsePayload = {
+    // The idempotency hook stores this response when the request carried a key.
+    return reply.status(201).send({
       success: true,
       message: "Consultation booked successfully. Proceed to payment.",
       data: { consultation },
       correlationId: request.correlationId,
-    };
-
-    if (idempotencyKey && idempotencyKey.trim().length > 0) {
-      await saveIdempotentResponse(
-        idempotencyKey.trim(),
-        request.url,
-        201,
-        responsePayload,
-        request.body,
-      );
-    }
-
-    return reply.status(201).send(responsePayload);
+    });
   };
 
   getBookingById = async (
@@ -68,10 +57,7 @@ export class BookingsController {
     reply: FastifyReply,
   ) => {
     const result = await this.service.getMyBookings(
-      {
-        userId: request.user!.userId,
-        role: request.user!.role,
-      },
+      { userId: request.user!.userId, role: request.user!.role },
       request.query,
     );
 
@@ -92,14 +78,9 @@ export class BookingsController {
   ) => {
     const consultation = await this.service.cancelBooking(
       request.params.id,
-      {
-        userId: request.user!.userId,
-        role: request.user!.role,
-      },
+      { userId: request.user!.userId, role: request.user!.role },
       request.body,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      requestMeta(request),
     );
 
     return reply.status(200).send({

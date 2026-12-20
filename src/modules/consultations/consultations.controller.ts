@@ -23,9 +23,11 @@ export class ConsultationsController {
         role: request.user!.role,
       },
       input,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      {
+        ipAddress: request.ip,
+        userAgent: request.headers["user-agent"],
+        correlationId: request.correlationId,
+      },
     );
 
     return reply.status(200).send({

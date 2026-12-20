@@ -41,7 +41,10 @@ export async function bookingsRoutes(fastify: FastifyInstance) {
     "/my-bookings",
     {
       schema: { tags, querystring: queryBookingsSchema },
-      preHandler: [authenticateToken],
+      preHandler: [
+        authenticateToken,
+        requireRoles([UserRole.PATIENT, UserRole.DOCTOR]),
+      ],
     },
     bookingsController.getMyBookings,
   );

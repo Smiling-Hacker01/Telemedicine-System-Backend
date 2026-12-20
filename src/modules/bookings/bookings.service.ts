@@ -8,64 +8,78 @@ import { consultationBookingsCounter } from "../../infrastructure/observability/
 import {
   NotFoundError,
   ForbiddenError,
+  DoctorProfileRequiredError,
 } from "../../shared/errors/app-error.js";
+import {
+  consultationLifecycle,
+  ConsultationLifecycleService,
+  EXPIRY_REASON,
+  type RequestMeta,
+} from "../consultations/consultation-lifecycle.service.js";
 import {
   CreateBookingInput,
   CancelBookingInput,
   QueryBookingsInput,
 } from "./bookings.schemas.js";
 
+type RequestingUser = { userId: string; role: UserRole };
+
 export class BookingsService {
-  constructor(private repo: BookingsRepository = bookingsRepository) {}
+  constructor(
+    private repo: BookingsRepository = bookingsRepository,
+    private lifecycle: ConsultationLifecycleService = consultationLifecycle,
+  ) {}
 
   async createBooking(
     patientId: string,
     input: CreateBookingInput,
-    idempotencyKey?: string,
-    clientIp?: string,
-    userAgent?: string,
-    correlationId?: string,
+    meta: RequestMeta = {},
   ) {
-    const consultation = await this.repo.createBookingAtomic({
+    const { consultation, expired } = await this.repo.createBookingAtomic({
       patientId,
       slotId: input.slotId,
       consultationType: input.consultationType,
       notes: input.notes,
-      idempotencyKey,
     });
 
     consultationBookingsCounter.inc({ status: consultation.status });
 
+    if (expired) {
+      await this.lifecycle.auditCancellation(
+        expired,
+        { userId: null, role: "SYSTEM" },
+        EXPIRY_REASON,
+        { correlationId: meta.correlationId },
+      );
+    }
+
     await auditService.record({
       actorId: patientId,
-      actorRole: "PATIENT",
+      actorRole: UserRole.PATIENT,
       action: "CONSULTATION_BOOKING_CREATED",
       resourceType: "Consultation",
       resourceId: consultation.id,
       outcome: AuditOutcome.SUCCESS,
-      ipAddress: clientIp,
-      userAgent,
-      correlationId,
+      ipAddress: meta.ipAddress,
+      userAgent: meta.userAgent,
+      correlationId: meta.correlationId,
       metadata: {
         bookingReference: consultation.bookingReference,
         doctorId: consultation.doctorId,
         slotId: consultation.slotId,
+        paymentDueAt: consultation.paymentDueAt?.toISOString(),
       },
     });
 
     return consultation;
   }
 
-  async getBookingById(
-    bookingId: string,
-    requestingUser: { userId: string; role: UserRole },
-  ) {
+  async getBookingById(bookingId: string, requestingUser: RequestingUser) {
     const consultation = await this.repo.findById(bookingId);
     if (!consultation) {
       throw new NotFoundError("Consultation", bookingId);
     }
 
-    // Strict Object-Level Authorization
     if (
       requestingUser.role === UserRole.PATIENT &&
       consultation.patientId !== requestingUser.userId
@@ -88,99 +102,58 @@ export class BookingsService {
   }
 
   async getMyBookings(
-    requestingUser: { userId: string; role: UserRole },
+    requestingUser: RequestingUser,
     query: QueryBookingsInput,
   ) {
     const page = query.page || 1;
     const limit = query.limit || 20;
     const skip = (page - 1) * limit;
 
-    const statusFilter = query.status;
-
-    if (requestingUser.role === UserRole.PATIENT) {
-      const { items, total } = await this.repo.findBookingsByPatient(
+    let result: { items: unknown[]; total: number };
+    if (requestingUser.role === UserRole.DOCTOR) {
+      // QA-03: resolve the doctor profile from the user, not from a booking id.
+      const doctorId = await this.repo.findDoctorIdByUserId(
+        requestingUser.userId,
+      );
+      if (!doctorId) throw new DoctorProfileRequiredError();
+      result = await this.repo.findBookingsByDoctor(
+        doctorId,
+        skip,
+        limit,
+        query.status,
+      );
+    } else {
+      result = await this.repo.findBookingsByPatient(
         requestingUser.userId,
         skip,
         limit,
-        statusFilter,
+        query.status,
       );
-      return {
-        items,
-        meta: {
-          page,
-          limit,
-          total,
-          totalPages: Math.ceil(total / limit),
-        },
-      };
     }
 
-    // If Doctor, look up doctor ID first
-    const doctorConsultation = await this.repo.findById(requestingUser.userId); // fallback check
-    const doctorId = doctorConsultation?.doctorId || requestingUser.userId;
-
-    const { items, total } = await this.repo.findBookingsByDoctor(
-      doctorId,
-      skip,
-      limit,
-      statusFilter,
-    );
-
     return {
-      items,
+      items: result.items,
       meta: {
         page,
         limit,
-        total,
-        totalPages: Math.ceil(total / limit),
+        total: result.total,
+        totalPages: Math.ceil(result.total / limit),
       },
     };
   }
 
   async cancelBooking(
     bookingId: string,
-    requestingUser: { userId: string; role: UserRole },
+    requestingUser: RequestingUser,
     input: CancelBookingInput,
-    clientIp?: string,
-    userAgent?: string,
-    correlationId?: string,
+    meta: RequestMeta = {},
   ) {
-    const consultation = await this.repo.findById(bookingId);
-    if (!consultation) {
-      throw new NotFoundError("Consultation", bookingId);
-    }
-
-    // Strict Authorization: only patient, assigned doctor, or admin can cancel
-    const isPatient = consultation.patientId === requestingUser.userId;
-    const isDoctor = consultation.doctor.userId === requestingUser.userId;
-    const isAdmin = requestingUser.role === UserRole.ADMIN;
-
-    if (!isPatient && !isDoctor && !isAdmin) {
-      throw new ForbiddenError(
-        "You do not have permission to cancel this consultation",
-      );
-    }
-
-    const cancelled = await this.repo.cancelBookingTransaction(
+    return this.lifecycle.cancel(
       bookingId,
-      requestingUser.userId,
+      requestingUser,
       input.cancellationReason,
+      meta,
     );
-
-    await auditService.record({
-      actorId: requestingUser.userId,
-      actorRole: requestingUser.role,
-      action: "CONSULTATION_BOOKING_CANCELLED",
-      resourceType: "Consultation",
-      resourceId: bookingId,
-      outcome: AuditOutcome.SUCCESS,
-      ipAddress: clientIp,
-      userAgent,
-      correlationId,
-      metadata: { reason: input.cancellationReason },
-    });
-
-    return cancelled;
   }
 }
 
