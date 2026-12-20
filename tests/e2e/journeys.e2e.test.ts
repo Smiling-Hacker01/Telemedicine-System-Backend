@@ -304,7 +304,7 @@ describe("E2E journeys", () => {
       "GET",
       `/availability?doctorId=${doctor.id}&status=AVAILABLE`,
     );
-    expect(open.json().data.slots.map((s: { id: string }) => s.id)).toContain(
+    expect(open.json().data.map((s: { id: string }) => s.id)).toContain(
       slot.id,
     );
 

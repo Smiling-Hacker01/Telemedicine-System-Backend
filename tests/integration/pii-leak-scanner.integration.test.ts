@@ -159,6 +159,10 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     "/api/v1/admin/audit-logs": () => "/api/v1/admin/audit-logs?limit=100",
     "/api/v1/admin/doctors/:id": () =>
       `/api/v1/admin/doctors/${unverifiedDoctorId}`,
+    "/api/v1/admin/doctors": () => "/api/v1/admin/doctors?limit=100",
+    // Scoped to the scan's patient, so the booking with notes is in the page.
+    "/api/v1/admin/bookings": () =>
+      `/api/v1/admin/bookings?patientId=${users.patient.id}`,
   };
 
   /** Routes whose replies may carry each kind of PHI (to permitted callers). */
@@ -178,6 +182,7 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     if (
       role === "admin" &&
       (route === "/api/v1/admin/audit-logs" ||
+        route === "/api/v1/admin/doctors" ||
         route === "/api/v1/admin/doctors/:id")
     ) {
       return new Set(["email"]);

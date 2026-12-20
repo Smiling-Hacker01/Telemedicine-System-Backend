@@ -307,6 +307,25 @@ describe("Auth security (Phase 2)", () => {
           payload: { isVerified: true },
         }),
       ];
+      // Every route under /admin, including any added later.
+      const adminRoutes = [
+        ...new Set(
+          app.routeTable
+            .filter((r) => r.url.startsWith("/api/v1/admin/"))
+            .map((r) => `${r.method} ${r.url}`),
+        ),
+      ];
+      expect(adminRoutes.length).toBeGreaterThanOrEqual(5);
+      for (const route of adminRoutes) {
+        const [method, url] = route.split(" ") as [string, string];
+        checks.push(
+          app.inject({
+            method: method as "GET",
+            url: url.replace(":id", doctor.id),
+            headers: header,
+          }),
+        );
+      }
       for (const res of await Promise.all(checks)) {
         expect(res.statusCode).toBe(403);
         expect(res.json().errorCode).toBe("MFA_REQUIRED");

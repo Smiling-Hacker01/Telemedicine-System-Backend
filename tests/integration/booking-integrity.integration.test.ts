@@ -871,7 +871,7 @@ describe("Phase 3 — booking integrity", () => {
             method: "GET",
             url: `/api/v1/availability/?doctorId=${doctorId}`,
           })
-        ).json().data.slots as Array<{ id: string }>;
+        ).json().data as Array<{ id: string }>;
       expect((await list(verified.doctor.id)).map((s) => s.id)).toContain(
         verified.slot.id,
       );

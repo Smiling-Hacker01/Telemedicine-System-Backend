@@ -80,8 +80,9 @@ if [[ "${SMOKE_PHASE:-0}" -ge 3 ]]; then
     echo "$BODY" | json ".data.tokens.accessToken"
   }
   now=$(node -e 'console.log(new Date().toISOString())')
-  call GET "/api/v1/availability/?status=AVAILABLE&startDate=$now"
-  slot=$(echo "$BODY" | json ".data.slots[0]?.id")
+  later=$(node -e 'console.log(new Date(Date.now() + 30 * 864e5).toISOString())')
+  call GET "/api/v1/availability/?status=AVAILABLE&startDate=$now&endDate=$later"
+  slot=$(echo "$BODY" | json ".data[0]?.id")
   if [[ -z "$slot" ]]; then
     echo "SKIP  booking cycle: no open future slot of a verified doctor (seed the database)"
   else
@@ -119,8 +120,9 @@ if [[ "${SMOKE_PHASE:-0}" -ge 4 ]]; then
   check "payment status needs JWT" 401 GET /api/v1/payments/consultation/00000000-0000-4000-8000-000000000000
 
   now=$(node -e 'console.log(new Date().toISOString())')
-  call GET "/api/v1/availability/?status=AVAILABLE&startDate=$now"
-  slot=$(echo "$BODY" | json ".data.slots[0]?.id")
+  later=$(node -e 'console.log(new Date(Date.now() + 30 * 864e5).toISOString())')
+  call GET "/api/v1/availability/?status=AVAILABLE&startDate=$now&endDate=$later"
+  slot=$(echo "$BODY" | json ".data[0]?.id")
   if [[ -z "$slot" ]]; then
     echo "SKIP  payment cycle: no open future slot of a verified doctor (seed the database)"
   else
@@ -184,8 +186,9 @@ if [[ "${SMOKE_PHASE:-0}" -ge 5 ]]; then
   fi
 
   now=$(node -e 'console.log(new Date().toISOString())')
-  call GET "/api/v1/availability/?status=AVAILABLE&startDate=$now"
-  slot=$(echo "$BODY" | json ".data.slots[0]?.id")
+  later=$(node -e 'console.log(new Date(Date.now() + 30 * 864e5).toISOString())')
+  call GET "/api/v1/availability/?status=AVAILABLE&startDate=$now&endDate=$later"
+  slot=$(echo "$BODY" | json ".data[0]?.id")
   if [[ -z "$slot" ]]; then
     echo "SKIP  notes cycle: no open future slot of a verified doctor (seed the database)"
   else
@@ -200,6 +203,28 @@ if [[ "${SMOKE_PHASE:-0}" -ge 5 ]]; then
     call POST "/api/v1/bookings/$cid/cancel" "$noter" '{"cancellationReason":"Smoke test cleanup"}'
     expect_code "cancel the notes booking" 200
   fi
+fi
+
+# Phase 6 checks: search, availability & admin
+if [[ "${SMOKE_PHASE:-0}" -ge 6 ]]; then
+  check "availability list needs a doctorId or a date range" 400 GET "/api/v1/availability/"
+  check "unscoped availability range is capped at 31 days" 400 GET "/api/v1/availability/?startDate=2030-01-01&endDate=2030-03-01"
+  check "availability start after end is 400" 400 GET "/api/v1/availability/?startDate=2030-01-02&endDate=2030-01-01"
+  check "search rejects an unknown tz" 400 GET "/api/v1/search/doctors?availableDate=2030-01-15&tz=Mars/Base"
+  call GET "/api/v1/availability/?startDate=2030-01-01&endDate=2030-01-31&limit=5"
+  if [[ "$CODE" == 200 && -n "$(echo "$BODY" | json ".meta.totalPages")" ]]; then pass "availability list is paginated"; else fail "availability pagination: $CODE ${BODY:0:160}"; fi
+  call GET "/api/v1/search/doctors?specialty=ayurveda&limit=50"
+  lower=$(echo "$BODY" | json ".meta.total")
+  call GET "/api/v1/search/doctors?specialty=AYURVEDA&limit=50"
+  upper=$(echo "$BODY" | json ".meta.total")
+  if [[ -n "$lower" && "$lower" -gt 0 && "$lower" == "$upper" ]]; then pass "specialty search is case-insensitive ($lower = $upper)"; else fail "specialty case: $lower vs $upper"; fi
+  check "admin doctor list needs JWT" 401 GET /api/v1/admin/doctors
+  check "admin booking list needs JWT" 401 GET /api/v1/admin/bookings
+  pat=$(register admincheck)
+  call GET /api/v1/admin/doctors "$pat"
+  expect_code "a patient cannot list doctors as admin" 403
+  call GET /api/v1/admin/bookings "$pat"
+  expect_code "a patient cannot list bookings as admin" 403
 fi
 
 echo
