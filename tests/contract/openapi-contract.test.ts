@@ -129,10 +129,11 @@ describe("OpenAPI Contract & Observability Health Endpoints", () => {
 
   it("every route declares its request: params for path parameters, a body for writes", () => {
     // Deliberately body-less: the webhook is verified on its raw bytes, and
-    // logout-all takes no input.
+    // logout-all and upload completion take no input.
     const noBody = new Set([
       "POST /api/v1/payments/webhook",
       "POST /api/v1/auth/logout-all",
+      "POST /api/v1/files/:id/complete",
     ]);
     const problems: string[] = [];
     for (const r of app.routeTable.filter((r) => r.url.startsWith("/api/"))) {

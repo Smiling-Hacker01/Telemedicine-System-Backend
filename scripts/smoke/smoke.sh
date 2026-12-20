@@ -246,6 +246,65 @@ if [[ "${SMOKE_PHASE:-0}" -ge 7 ]]; then
   if [[ "$CODE" == 200 && "$(echo "$BODY" | json ".components.schemas.PublicDoctor ? 'yes' : ''")" == yes ]]; then pass "API document has named components"; else echo "INFO  /docs/json is $CODE (off in production unless ENABLE_API_DOCS=true)"; fi
 fi
 
+# Phase 8 checks: file uploads through object storage (needs S3 reachable at
+# the presigned URL; the job worker is checked separately, see operations.md)
+if [[ "${SMOKE_PHASE:-0}" -ge 8 ]]; then
+  check "file upload needs JWT" 401 POST /api/v1/files/uploads '{"purpose":"consultation-attachment","filename":"a.pdf","contentType":"application/pdf","sizeBytes":10}'
+  check "file metadata needs JWT" 401 GET /api/v1/files/00000000-0000-4000-8000-000000000000
+  register8() {
+    call POST /api/v1/auth/register "" "{\"email\":\"smoke.files.$1.$(date +%s).$RANDOM@example.com\",\"password\":\"SmokePass1!\",\"firstName\":\"Smoke\",\"lastName\":\"Files\"}"
+    echo "$BODY" | json ".data.tokens.accessToken"
+  }
+  # send_form FILE TYPE: posts the presigned form from $BODY to object storage
+  send_form() {
+    local file="$1" type="$2" url
+    url=$(echo "$BODY" | json ".data.upload.url")
+    local args=(-s -o /dev/null -w "%{http_code}" -X POST "$url")
+    while IFS= read -r line; do
+      args+=(--form-string "$line")
+    done < <(echo "$BODY" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const [k,v] of Object.entries(JSON.parse(s).data.upload.fields))console.log(k+"="+v)})')
+    # Git Bash on Windows does not translate a path inside "file=@...".
+    command -v cygpath >/dev/null 2>&1 && file=$(cygpath -m "$file")
+    args+=(-F "file=@$file;type=$type")
+    curl "${args[@]}"
+  }
+  owner=$(register8 owner)
+  other=$(register8 other)
+  pdf=$(mktemp)
+  printf '%%PDF-1.4\n%% smoke test file\n%%%%EOF\n' > "$pdf"
+  size=$(wc -c < "$pdf" | tr -d ' ')
+  call POST /api/v1/files/uploads "$owner" "{\"purpose\":\"consultation-attachment\",\"filename\":\"smoke-report.pdf\",\"contentType\":\"application/pdf\",\"sizeBytes\":$size}"
+  expect_code "start an upload" 201
+  fid=$(echo "$BODY" | json ".data.file.id")
+  stored=$(send_form "$pdf" application/pdf)
+  [[ "$stored" == 204 ]] && pass "object storage accepts the presigned upload (204)" || fail "presigned upload: $stored"
+  call POST "/api/v1/files/$fid/complete" "$owner"
+  expect_code "complete the upload" 200
+  [[ "$(echo "$BODY" | json ".data.file.status")" == READY ]] && pass "file is READY" || fail "file status: ${BODY:0:160}"
+  call GET "/api/v1/files/$fid" "$other"
+  expect_code "another user cannot see the file" 404
+  call GET "/api/v1/files/$fid/download" "$other"
+  expect_code "another user cannot download the file" 404
+  call GET "/api/v1/files/$fid/download" "$owner"
+  expect_code "owner gets a download link" 200
+  link=$(echo "$BODY" | json ".data.download.url")
+  got=$(mktemp)
+  dl=$(curl -s -o "$got" -w "%{http_code}" "$link")
+  if [[ "$dl" == 200 ]] && cmp -s "$pdf" "$got"; then pass "download link returns the same bytes"; else fail "download: $dl"; fi
+  # Declared PNG, but the bytes are text: rejected and deleted.
+  txt=$(mktemp)
+  echo "<html>not an image</html>" > "$txt"
+  tsize=$(wc -c < "$txt" | tr -d ' ')
+  call POST /api/v1/files/uploads "$owner" "{\"purpose\":\"consultation-attachment\",\"filename\":\"fake.png\",\"contentType\":\"image/png\",\"sizeBytes\":$tsize}"
+  fake=$(echo "$BODY" | json ".data.file.id")
+  stored=$(send_form "$txt" image/png)
+  call POST "/api/v1/files/$fake/complete" "$owner"
+  expect_code "content that is not the declared type is rejected" 422
+  call POST /api/v1/files/uploads "$owner" '{"purpose":"doctor-verification","filename":"x.pdf","contentType":"application/pdf","sizeBytes":10}'
+  expect_code "a patient cannot upload verification documents" 403
+  rm -f "$pdf" "$got" "$txt"
+fi
+
 echo
 if [[ $failures -eq 0 ]]; then echo "Smoke: all checks passed"; else echo "Smoke: $failures check(s) failed"; fi
 exit $failures

@@ -62,6 +62,7 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
   let doctorId: string;
   let unverifiedDoctorId: string;
   let consultationId: string;
+  let fileId: string;
   let specialty: string;
 
   const PHI = {
@@ -113,6 +114,24 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     });
     consultationId = consultation.id;
 
+    // A finished upload of the patient (Phase 8): metadata and download link.
+    fileId = (
+      await prisma.fileUpload.create({
+        data: {
+          ownerId: users.patient.id,
+          purpose: "consultation-attachment",
+          objectKey: `consultation-attachment/${tag}-scan`,
+          filename: "lab-report.pdf",
+          contentType: "application/pdf",
+          maxBytes: 1024,
+          sizeBytes: 512,
+          status: "READY",
+          expiresAt: new Date(Date.now() + 3600_000),
+          completedAt: new Date(),
+        },
+      })
+    ).id;
+
     const issued = await app.inject({
       method: "POST",
       url: "/api/v1/prescriptions/",
@@ -160,6 +179,8 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     "/api/v1/admin/doctors/:id": () =>
       `/api/v1/admin/doctors/${unverifiedDoctorId}`,
     "/api/v1/admin/doctors": () => "/api/v1/admin/doctors?limit=100",
+    "/api/v1/files/:id": () => `/api/v1/files/${fileId}`,
+    "/api/v1/files/:id/download": () => `/api/v1/files/${fileId}/download`,
     // Scoped to the scan's patient, so the booking with notes is in the page.
     "/api/v1/admin/bookings": () =>
       `/api/v1/admin/bookings?patientId=${users.patient.id}`,

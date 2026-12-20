@@ -13,9 +13,12 @@ import {
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
 import path from "node:path";
-import { SlotStatus } from "@prisma/client";
+import { Prisma, SlotStatus } from "@prisma/client";
 import { prisma } from "../../src/config/database.js";
-import { adminService } from "../../src/modules/admin/admin.service.js";
+import {
+  adminService,
+  formatRevenue,
+} from "../../src/modules/admin/admin.service.js";
 import {
   authHeader,
   buildTestApp,
@@ -175,12 +178,11 @@ describe("Phase 6 — search, availability & admin", () => {
   });
 
   it("QA-52: totalRevenue is always a string, even when there is no revenue", async () => {
-    vi.spyOn(prisma.payment, "aggregate").mockResolvedValue({
-      _sum: { amount: null },
-      _count: { _all: 0 },
-    } as never);
+    // An empty sum (no successful payment) is "0.00", never null.
+    expect(formatRevenue(null)).toBe("0.00");
+    expect(formatRevenue(new Prisma.Decimal("7234.5"))).toBe("7234.50");
     const analytics = await adminService.getDashboardAnalytics();
-    expect(analytics.overview.totalRevenue).toBe("0.00");
+    expect(analytics.overview.totalRevenue).toMatch(/^\d+\.\d{2}$/);
   });
 
   it("QA-53: paging through doctors with identical sort keys never repeats or skips a doctor", async () => {
