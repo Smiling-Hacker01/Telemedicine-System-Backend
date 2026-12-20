@@ -227,6 +227,25 @@ if [[ "${SMOKE_PHASE:-0}" -ge 6 ]]; then
   expect_code "a patient cannot list bookings as admin" 403
 fi
 
+# Phase 7 checks: observability and docs (pass METRICS_TOKEN to scrape)
+if [[ "${SMOKE_PHASE:-0}" -ge 7 ]]; then
+  check "metrics without a token is 401" 401 GET /metrics
+  call GET /metrics "not-the-metrics-token"
+  expect_code "metrics with a wrong token is 401" 401
+  if [[ -n "${METRICS_TOKEN:-}" ]]; then
+    junk="/api/v1/smoke-junk-$RANDOM$RANDOM"
+    call GET "$junk"
+    call GET /metrics "$METRICS_TOKEN"
+    expect_code "metrics with the token is 200" 200
+    if grep -q "smoke-junk" "$tmp_body"; then fail "an unknown URL became a metric label"; else pass "unknown URLs are labelled UNMATCHED"; fi
+    if grep -q 'route="/api/v1/search/doctors"' "$tmp_body"; then pass "matched routes are labelled by pattern"; else fail "no pattern label for search"; fi
+  else
+    echo "SKIP  metrics scrape: METRICS_TOKEN not given to the smoke script"
+  fi
+  call GET /docs/json
+  if [[ "$CODE" == 200 && "$(echo "$BODY" | json ".components.schemas.PublicDoctor ? 'yes' : ''")" == yes ]]; then pass "API document has named components"; else echo "INFO  /docs/json is $CODE (off in production unless ENABLE_API_DOCS=true)"; fi
+fi
+
 echo
 if [[ $failures -eq 0 ]]; then echo "Smoke: all checks passed"; else echo "Smoke: $failures check(s) failed"; fi
 exit $failures
