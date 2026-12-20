@@ -1,7 +1,8 @@
 import { z } from "zod";
+import { uuid } from "../../shared/validation/schemas.js";
 
 export const initiatePaymentSchema = z.object({
-  consultationId: z.string().uuid("Invalid consultation ID format"),
+  consultationId: uuid("consultationId"),
 });
 
 export const webhookPayloadSchema = z.object({

@@ -1,38 +1,65 @@
 import { FastifyInstance } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { UserRole } from "@prisma/client";
 import { doctorsController } from "./doctors.controller.js";
 import {
   authenticateToken,
   requireRoles,
 } from "../../shared/middleware/auth.middleware.js";
+import { idParams } from "../../shared/validation/schemas.js";
+import {
+  createDoctorProfileSchema,
+  updateDoctorProfileSchema,
+  verifyDoctorSchema,
+  type CreateDoctorProfileInput,
+  type UpdateDoctorProfileInput,
+  type VerifyDoctorInput,
+} from "./doctors.schemas.js";
 
-export async function doctorsRoutes(app: FastifyInstance) {
+const tags = ["Doctors"];
+const doctorOnly = [authenticateToken, requireRoles([UserRole.DOCTOR])];
+
+export async function doctorsRoutes(fastify: FastifyInstance) {
+  const app = fastify.withTypeProvider<ZodTypeProvider>();
+
   // Public doctor endpoint
-  app.get("/:id", doctorsController.getDoctorById);
+  app.get(
+    "/:id",
+    { schema: { tags, params: idParams } },
+    doctorsController.getDoctorById,
+  );
 
-  // Authenticated doctor endpoints
-  app.post(
+  app.post<{ Body: CreateDoctorProfileInput }>(
     "/profile",
-    { preHandler: [authenticateToken, requireRoles([UserRole.DOCTOR])] },
+    {
+      schema: { tags, body: createDoctorProfileSchema },
+      preHandler: doctorOnly,
+    },
     doctorsController.createProfile,
   );
 
   app.get(
     "/me/profile",
-    { preHandler: [authenticateToken, requireRoles([UserRole.DOCTOR])] },
+    { schema: { tags }, preHandler: doctorOnly },
     doctorsController.getMyProfile,
   );
 
-  app.patch(
+  app.patch<{ Body: UpdateDoctorProfileInput }>(
     "/me/profile",
-    { preHandler: [authenticateToken, requireRoles([UserRole.DOCTOR])] },
+    {
+      schema: { tags, body: updateDoctorProfileSchema },
+      preHandler: doctorOnly,
+    },
     doctorsController.updateMyProfile,
   );
 
   // Admin verification endpoint
-  app.patch(
+  app.patch<{ Params: { id: string }; Body: VerifyDoctorInput }>(
     "/:id/verify",
-    { preHandler: [authenticateToken, requireRoles([UserRole.ADMIN])] },
+    {
+      schema: { tags, params: idParams, body: verifyDoctorSchema },
+      preHandler: [authenticateToken, requireRoles([UserRole.ADMIN])],
+    },
     doctorsController.verifyDoctor,
   );
 }

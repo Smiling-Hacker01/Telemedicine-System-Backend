@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { ConsultationStatus } from "@prisma/client";
+import { text } from "../../shared/validation/schemas.js";
 
 export const updateConsultationStatusSchema = z.object({
   status: z.nativeEnum(ConsultationStatus),
-  notes: z.string().max(2000).optional(),
+  notes: text(1, 2000).optional(),
 });
 
 export const updateConsultationNotesSchema = z.object({
-  notes: z.string().min(1).max(2000),
+  notes: text(1, 2000),
 });
 
 export type UpdateConsultationStatusInput = z.infer<

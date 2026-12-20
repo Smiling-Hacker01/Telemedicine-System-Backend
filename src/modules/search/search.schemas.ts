@@ -1,21 +1,31 @@
 import { z } from "zod";
+import {
+  MONEY_MAX,
+  isoDate,
+  pagination,
+  text,
+} from "../../shared/validation/schemas.js";
 
-export const searchDoctorsSchema = z.object({
-  query: z.string().max(100).optional(),
-  specialty: z.string().max(100).optional(),
-  minFee: z.coerce.number().min(0).optional(),
-  maxFee: z.coerce.number().min(0).optional(),
-  minRating: z.coerce.number().min(0).max(5).optional(),
-  minExperience: z.coerce.number().min(0).max(70).optional(),
-  availableDate: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "availableDate must be YYYY-MM-DD")
-    .optional(),
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(50).default(20),
-  sortBy: z
-    .enum(["fee_asc", "fee_desc", "rating_desc", "experience_desc"])
-    .default("rating_desc"),
-});
+const fee = z.coerce.number().min(0).max(MONEY_MAX);
+
+export const searchDoctorsSchema = z
+  .object({
+    query: text(1, 100).optional(),
+    specialty: text(1, 100).optional(),
+    minFee: fee.optional(),
+    maxFee: fee.optional(),
+    minRating: z.coerce.number().min(0).max(5).optional(),
+    minExperience: z.coerce.number().int().min(0).max(70).optional(),
+    availableDate: isoDate("availableDate").optional(),
+    ...pagination(50, 20),
+    sortBy: z
+      .enum(["fee_asc", "fee_desc", "rating_desc", "experience_desc"])
+      .default("rating_desc"),
+  })
+  .refine(
+    (q) =>
+      q.minFee === undefined || q.maxFee === undefined || q.minFee <= q.maxFee,
+    { message: "minFee must not exceed maxFee", path: ["maxFee"] },
+  );
 
 export type SearchDoctorsInput = z.infer<typeof searchDoctorsSchema>;

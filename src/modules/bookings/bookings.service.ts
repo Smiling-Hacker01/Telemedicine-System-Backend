@@ -1,4 +1,4 @@
-import { UserRole, AuditOutcome, ConsultationStatus } from "@prisma/client";
+import { UserRole, AuditOutcome } from "@prisma/client";
 import {
   bookingsRepository,
   BookingsRepository,
@@ -95,7 +95,7 @@ export class BookingsService {
     const limit = query.limit || 20;
     const skip = (page - 1) * limit;
 
-    const statusFilter = query.status as ConsultationStatus | undefined;
+    const statusFilter = query.status;
 
     if (requestingUser.role === UserRole.PATIENT) {
       const { items, total } = await this.repo.findBookingsByPatient(

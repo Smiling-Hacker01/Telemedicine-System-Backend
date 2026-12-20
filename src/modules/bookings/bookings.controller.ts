@@ -1,24 +1,26 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { bookingsService, BookingsService } from "./bookings.service.js";
-import {
-  createBookingSchema,
-  cancelBookingSchema,
-  queryBookingsSchema,
+import type {
+  CancelBookingInput,
+  CreateBookingInput,
+  QueryBookingsInput,
 } from "./bookings.schemas.js";
 import { saveIdempotentResponse } from "../../shared/middleware/idempotency.middleware.js";
 
 export class BookingsController {
   constructor(private service: BookingsService = bookingsService) {}
 
-  createBooking = async (request: FastifyRequest, reply: FastifyReply) => {
+  createBooking = async (
+    request: FastifyRequest<{ Body: CreateBookingInput }>,
+    reply: FastifyReply,
+  ) => {
     const patientId = request.user!.userId;
-    const input = createBookingSchema.parse(request.body);
     const idempotencyKey = request.headers["idempotency-key"] as
       string | undefined;
 
     const consultation = await this.service.createBooking(
       patientId,
-      input,
+      request.body,
       idempotencyKey,
       request.ip,
       request.headers["user-agent"],
@@ -32,7 +34,7 @@ export class BookingsController {
       correlationId: request.correlationId,
     };
 
-    if (idempotencyKey) {
+    if (idempotencyKey && idempotencyKey.trim().length > 0) {
       await saveIdempotentResponse(
         idempotencyKey.trim(),
         request.url,
@@ -45,9 +47,11 @@ export class BookingsController {
     return reply.status(201).send(responsePayload);
   };
 
-  getBookingById = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
-    const consultation = await this.service.getBookingById(id, {
+  getBookingById = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const consultation = await this.service.getBookingById(request.params.id, {
       userId: request.user!.userId,
       role: request.user!.role,
     });
@@ -59,14 +63,16 @@ export class BookingsController {
     });
   };
 
-  getMyBookings = async (request: FastifyRequest, reply: FastifyReply) => {
-    const query = queryBookingsSchema.parse(request.query);
+  getMyBookings = async (
+    request: FastifyRequest<{ Querystring: QueryBookingsInput }>,
+    reply: FastifyReply,
+  ) => {
     const result = await this.service.getMyBookings(
       {
         userId: request.user!.userId,
         role: request.user!.role,
       },
-      query,
+      request.query,
     );
 
     return reply.status(200).send({
@@ -77,16 +83,20 @@ export class BookingsController {
     });
   };
 
-  cancelBooking = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
-    const input = cancelBookingSchema.parse(request.body);
+  cancelBooking = async (
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body: CancelBookingInput;
+    }>,
+    reply: FastifyReply,
+  ) => {
     const consultation = await this.service.cancelBooking(
-      id,
+      request.params.id,
       {
         userId: request.user!.userId,
         role: request.user!.role,
       },
-      input,
+      request.body,
       request.ip,
       request.headers["user-agent"],
       request.correlationId,

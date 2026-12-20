@@ -1,4 +1,5 @@
 import { FastifyInstance } from "fastify";
+import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { UserRole } from "@prisma/client";
 import { bookingsController } from "./bookings.controller.js";
 import {
@@ -6,12 +7,26 @@ import {
   requireRoles,
 } from "../../shared/middleware/auth.middleware.js";
 import { idempotencyMiddleware } from "../../shared/middleware/idempotency.middleware.js";
+import { idParams } from "../../shared/validation/schemas.js";
+import {
+  cancelBookingSchema,
+  createBookingSchema,
+  queryBookingsSchema,
+  type CancelBookingInput,
+  type CreateBookingInput,
+  type QueryBookingsInput,
+} from "./bookings.schemas.js";
 
-export async function bookingsRoutes(app: FastifyInstance) {
+const tags = ["Bookings"];
+
+export async function bookingsRoutes(fastify: FastifyInstance) {
+  const app = fastify.withTypeProvider<ZodTypeProvider>();
+
   // Patient creates booking with idempotency support
-  app.post(
+  app.post<{ Body: CreateBookingInput }>(
     "/",
     {
+      schema: { tags, body: createBookingSchema },
       preHandler: [
         authenticateToken,
         requireRoles([UserRole.PATIENT]),
@@ -22,23 +37,29 @@ export async function bookingsRoutes(app: FastifyInstance) {
   );
 
   // Get user's own bookings
-  app.get(
+  app.get<{ Querystring: QueryBookingsInput }>(
     "/my-bookings",
-    { preHandler: [authenticateToken] },
+    {
+      schema: { tags, querystring: queryBookingsSchema },
+      preHandler: [authenticateToken],
+    },
     bookingsController.getMyBookings,
   );
 
   // Get specific booking by ID
-  app.get(
+  app.get<{ Params: { id: string } }>(
     "/:id",
-    { preHandler: [authenticateToken] },
+    { schema: { tags, params: idParams }, preHandler: [authenticateToken] },
     bookingsController.getBookingById,
   );
 
   // Cancel booking
-  app.post(
+  app.post<{ Params: { id: string }; Body: CancelBookingInput }>(
     "/:id/cancel",
-    { preHandler: [authenticateToken] },
+    {
+      schema: { tags, params: idParams, body: cancelBookingSchema },
+      preHandler: [authenticateToken],
+    },
     bookingsController.cancelBooking,
   );
 }

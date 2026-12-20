@@ -3,16 +3,21 @@ import {
   consultationsService,
   ConsultationsService,
 } from "./consultations.service.js";
-import { updateConsultationStatusSchema } from "./consultations.schemas.js";
+import type { UpdateConsultationStatusInput } from "./consultations.schemas.js";
 
 export class ConsultationsController {
   constructor(private service: ConsultationsService = consultationsService) {}
 
-  updateStatus = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
-    const input = updateConsultationStatusSchema.parse(request.body);
+  updateStatus = async (
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body: UpdateConsultationStatusInput;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    const input = request.body;
     const updated = await this.service.updateStatus(
-      id,
+      request.params.id,
       {
         userId: request.user!.userId,
         role: request.user!.role,
@@ -31,9 +36,11 @@ export class ConsultationsController {
     });
   };
 
-  getConsultation = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
-    const consultation = await this.service.getConsultation(id, {
+  getConsultation = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const consultation = await this.service.getConsultation(request.params.id, {
       userId: request.user!.userId,
       role: request.user!.role,
     });

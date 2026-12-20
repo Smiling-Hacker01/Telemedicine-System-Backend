@@ -10,15 +10,53 @@ import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
 import { env } from "../config/environment.js";
 import { correlationIdMiddleware } from "../shared/middleware/correlation-id.middleware.js";
-import { errorHandler } from "./error-handler.js";
+import {
+  serializerCompiler,
+  validatorCompiler,
+  jsonSchemaTransform,
+} from "fastify-type-provider-zod";
+import { errorHandler, notFoundHandler } from "./error-handler.js";
 import { registerRoutes } from "./register-routes.js";
 import { httpRequestDurationHistogram } from "../infrastructure/observability/metrics.js";
+
+/** One registered route, recorded for introspection (tests, docs tooling). */
+export interface RouteTableEntry {
+  method: string;
+  url: string;
+}
+
+declare module "fastify" {
+  interface FastifyInstance {
+    routeTable: RouteTableEntry[];
+  }
+}
 
 export async function createApp(): Promise<FastifyInstance> {
   const app = fastify({
     disableRequestLogging: env.NODE_ENV === "test",
     trustProxy: true,
+    // Router-level failures (over-long or malformed path params) bypass the
+    // error handler by default; route them through it so they are RFC 7807 too.
+    frameworkErrors: async (error, request, reply) => {
+      await correlationIdMiddleware(request, reply);
+      return errorHandler(error, request, reply);
+    },
   });
+
+  // Record every route as it is registered (HEAD/OPTIONS are implicit).
+  const routeTable: RouteTableEntry[] = [];
+  app.decorate("routeTable", routeTable);
+  app.addHook("onRoute", (route) => {
+    const methods = Array.isArray(route.method) ? route.method : [route.method];
+    for (const method of methods) {
+      if (method === "HEAD" || method === "OPTIONS") continue;
+      routeTable.push({ method, url: route.url });
+    }
+  });
+
+  // Zod route schemas: validate requests and serialize responses
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
 
   // 1. Correlation ID
   app.addHook("onRequest", correlationIdMiddleware);
@@ -79,8 +117,9 @@ export async function createApp(): Promise<FastifyInstance> {
     allowList: ["/healthz", "/readyz", "/metrics"],
   });
 
-  // 6. OpenAPI 3.1 & Swagger Documentation
+  // 6. OpenAPI & Swagger Documentation (generated from the Zod route schemas)
   await app.register(swagger, {
+    transform: jsonSchemaTransform,
     openapi: {
       info: {
         title: "Amrutam Telemedicine Backend API",
@@ -123,6 +162,7 @@ export async function createApp(): Promise<FastifyInstance> {
 
   // 7. Centralized Error Handler
   app.setErrorHandler(errorHandler);
+  app.setNotFoundHandler(notFoundHandler);
 
   // 8. Register Application Routes
   await registerRoutes(app);

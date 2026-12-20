@@ -3,19 +3,21 @@ import {
   availabilityService,
   AvailabilityService,
 } from "./availability.service.js";
-import {
-  createSlotSchema,
-  bulkCreateSlotsSchema,
-  querySlotsSchema,
+import type {
+  BulkCreateSlotsInput,
+  CreateSlotInput,
+  QuerySlotsInput,
 } from "./availability.schemas.js";
 
 export class AvailabilityController {
   constructor(private service: AvailabilityService = availabilityService) {}
 
-  createSlot = async (request: FastifyRequest, reply: FastifyReply) => {
+  createSlot = async (
+    request: FastifyRequest<{ Body: CreateSlotInput }>,
+    reply: FastifyReply,
+  ) => {
     const userId = request.user!.userId;
-    const input = createSlotSchema.parse(request.body);
-    const slot = await this.service.createSlot(userId, input);
+    const slot = await this.service.createSlot(userId, request.body);
 
     return reply.status(201).send({
       success: true,
@@ -25,10 +27,12 @@ export class AvailabilityController {
     });
   };
 
-  bulkCreateSlots = async (request: FastifyRequest, reply: FastifyReply) => {
+  bulkCreateSlots = async (
+    request: FastifyRequest<{ Body: BulkCreateSlotsInput }>,
+    reply: FastifyReply,
+  ) => {
     const userId = request.user!.userId;
-    const input = bulkCreateSlotsSchema.parse(request.body);
-    const result = await this.service.bulkCreateSlots(userId, input);
+    const result = await this.service.bulkCreateSlots(userId, request.body);
 
     return reply.status(201).send({
       success: true,
@@ -38,9 +42,11 @@ export class AvailabilityController {
     });
   };
 
-  getSlots = async (request: FastifyRequest, reply: FastifyReply) => {
-    const filters = querySlotsSchema.parse(request.query);
-    const slots = await this.service.getSlots(filters);
+  getSlots = async (
+    request: FastifyRequest<{ Querystring: QuerySlotsInput }>,
+    reply: FastifyReply,
+  ) => {
+    const slots = await this.service.getSlots(request.query);
 
     return reply.status(200).send({
       success: true,
@@ -49,10 +55,12 @@ export class AvailabilityController {
     });
   };
 
-  cancelSlot = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
+  cancelSlot = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
     const userId = request.user!.userId;
-    const slot = await this.service.cancelSlot(userId, id);
+    const slot = await this.service.cancelSlot(userId, request.params.id);
 
     return reply.status(200).send({
       success: true,

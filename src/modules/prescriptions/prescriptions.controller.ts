@@ -3,17 +3,19 @@ import {
   prescriptionsService,
   PrescriptionsService,
 } from "./prescriptions.service.js";
-import { createPrescriptionSchema } from "./prescriptions.schemas.js";
+import type { CreatePrescriptionInput } from "./prescriptions.schemas.js";
 
 export class PrescriptionsController {
   constructor(private service: PrescriptionsService = prescriptionsService) {}
 
-  createPrescription = async (request: FastifyRequest, reply: FastifyReply) => {
+  createPrescription = async (
+    request: FastifyRequest<{ Body: CreatePrescriptionInput }>,
+    reply: FastifyReply,
+  ) => {
     const userId = request.user!.userId;
-    const input = createPrescriptionSchema.parse(request.body);
     const prescription = await this.service.createPrescription(
       userId,
-      input,
+      request.body,
       request.ip,
       request.headers["user-agent"],
       request.correlationId,
@@ -27,10 +29,12 @@ export class PrescriptionsController {
     });
   };
 
-  getPrescription = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { consultationId } = request.params as { consultationId: string };
+  getPrescription = async (
+    request: FastifyRequest<{ Params: { consultationId: string } }>,
+    reply: FastifyReply,
+  ) => {
     const prescription = await this.service.getPrescriptionByConsultationId(
-      consultationId,
+      request.params.consultationId,
       {
         userId: request.user!.userId,
         role: request.user!.role,

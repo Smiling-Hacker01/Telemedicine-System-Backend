@@ -3,6 +3,18 @@ import crypto from "crypto";
 import { prisma } from "../../config/database.js";
 import { logger } from "../../config/logger.js";
 import { UnprocessableEntityError } from "../errors/app-error.js";
+import { canonicalJson } from "../utils/canonical-json.js";
+
+/**
+ * Fingerprint of an idempotent request: the path plus the canonical (key-order
+ * independent) JSON of the validated body. The middleware and
+ * `saveIdempotentResponse` must both use this so a replay matches.
+ */
+export function computeRequestHash(path: string, body: unknown): string {
+  const bodyStr =
+    body === undefined || body === null ? "" : canonicalJson(body);
+  return crypto.createHash("sha256").update(`${path}:${bodyStr}`).digest("hex");
+}
 
 export async function idempotencyMiddleware(
   request: FastifyRequest,
@@ -20,11 +32,7 @@ export async function idempotencyMiddleware(
   }
 
   const cleanKey = idempotencyKey.trim();
-  const requestBodyStr = request.body ? JSON.stringify(request.body) : "";
-  const requestHash = crypto
-    .createHash("sha256")
-    .update(`${request.url}:${requestBodyStr}`)
-    .digest("hex");
+  const requestHash = computeRequestHash(request.url, request.body);
 
   try {
     const existing = await prisma.idempotencyRecord.findUnique({
@@ -75,11 +83,7 @@ export async function saveIdempotentResponse(
   requestBody: unknown,
 ): Promise<void> {
   try {
-    const requestBodyStr = requestBody ? JSON.stringify(requestBody) : "";
-    const requestHash = crypto
-      .createHash("sha256")
-      .update(`${resourcePath}:${requestBodyStr}`)
-      .digest("hex");
+    const requestHash = computeRequestHash(resourcePath, requestBody);
 
     const bodyStr =
       typeof responseBody === "string"

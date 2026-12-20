@@ -1,19 +1,22 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { authService, AuthService } from "./auth.service.js";
-import {
-  registerUserSchema,
-  loginUserSchema,
-  refreshTokenSchema,
-  verifyMfaSchema,
-  mfaLoginSchema,
-  mfaRecoveryLoginSchema,
+import type {
+  RegisterUserInput,
+  LoginUserInput,
+  RefreshTokenInput,
+  VerifyMfaInput,
+  MfaLoginInput,
+  MfaRecoveryLoginInput,
 } from "./auth.schemas.js";
 
 export class AuthController {
   constructor(private service: AuthService = authService) {}
 
-  register = async (request: FastifyRequest, reply: FastifyReply) => {
-    const input = registerUserSchema.parse(request.body);
+  register = async (
+    request: FastifyRequest<{ Body: RegisterUserInput }>,
+    reply: FastifyReply,
+  ) => {
+    const input = request.body;
     const result = await this.service.register(
       input,
       request.ip,
@@ -29,8 +32,11 @@ export class AuthController {
     });
   };
 
-  login = async (request: FastifyRequest, reply: FastifyReply) => {
-    const input = loginUserSchema.parse(request.body);
+  login = async (
+    request: FastifyRequest<{ Body: LoginUserInput }>,
+    reply: FastifyReply,
+  ) => {
+    const input = request.body;
     const result = await this.service.login(
       input,
       request.ip,
@@ -48,8 +54,11 @@ export class AuthController {
     });
   };
 
-  verifyMfaLogin = async (request: FastifyRequest, reply: FastifyReply) => {
-    const input = mfaLoginSchema.parse(request.body);
+  verifyMfaLogin = async (
+    request: FastifyRequest<{ Body: MfaLoginInput }>,
+    reply: FastifyReply,
+  ) => {
+    const input = request.body;
     const result = await this.service.verifyMfaLogin(
       input,
       request.ip,
@@ -66,10 +75,10 @@ export class AuthController {
   };
 
   loginWithRecoveryCode = async (
-    request: FastifyRequest,
+    request: FastifyRequest<{ Body: MfaRecoveryLoginInput }>,
     reply: FastifyReply,
   ) => {
-    const input = mfaRecoveryLoginSchema.parse(request.body);
+    const input = request.body;
     const result = await this.service.loginWithRecoveryCode(
       input,
       request.ip,
@@ -102,9 +111,12 @@ export class AuthController {
     });
   };
 
-  verifyAndEnableMfa = async (request: FastifyRequest, reply: FastifyReply) => {
+  verifyAndEnableMfa = async (
+    request: FastifyRequest<{ Body: VerifyMfaInput }>,
+    reply: FastifyReply,
+  ) => {
     const userId = request.user!.userId;
-    const input = verifyMfaSchema.parse(request.body);
+    const input = request.body;
     await this.service.verifyAndEnableMfa(userId, input);
 
     return reply.status(200).send({
@@ -115,8 +127,11 @@ export class AuthController {
     });
   };
 
-  refreshToken = async (request: FastifyRequest, reply: FastifyReply) => {
-    const input = refreshTokenSchema.parse(request.body);
+  refreshToken = async (
+    request: FastifyRequest<{ Body: RefreshTokenInput }>,
+    reply: FastifyReply,
+  ) => {
+    const input = request.body;
     const tokens = await this.service.refreshToken(input.refreshToken);
 
     return reply.status(200).send({

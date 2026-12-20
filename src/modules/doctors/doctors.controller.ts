@@ -1,20 +1,22 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { doctorsService, DoctorsService } from "./doctors.service.js";
-import {
-  createDoctorProfileSchema,
-  updateDoctorProfileSchema,
-  verifyDoctorSchema,
+import type {
+  CreateDoctorProfileInput,
+  UpdateDoctorProfileInput,
+  VerifyDoctorInput,
 } from "./doctors.schemas.js";
 
 export class DoctorsController {
   constructor(private service: DoctorsService = doctorsService) {}
 
-  createProfile = async (request: FastifyRequest, reply: FastifyReply) => {
+  createProfile = async (
+    request: FastifyRequest<{ Body: CreateDoctorProfileInput }>,
+    reply: FastifyReply,
+  ) => {
     const userId = request.user!.userId;
-    const input = createDoctorProfileSchema.parse(request.body);
     const doctor = await this.service.createProfile(
       userId,
-      input,
+      request.body,
       request.ip,
       request.headers["user-agent"],
       request.correlationId,
@@ -39,9 +41,11 @@ export class DoctorsController {
     });
   };
 
-  getDoctorById = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
-    const doctor = await this.service.getDoctorById(id);
+  getDoctorById = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const doctor = await this.service.getDoctorById(request.params.id);
 
     return reply.status(200).send({
       success: true,
@@ -50,10 +54,12 @@ export class DoctorsController {
     });
   };
 
-  updateMyProfile = async (request: FastifyRequest, reply: FastifyReply) => {
+  updateMyProfile = async (
+    request: FastifyRequest<{ Body: UpdateDoctorProfileInput }>,
+    reply: FastifyReply,
+  ) => {
     const userId = request.user!.userId;
-    const input = updateDoctorProfileSchema.parse(request.body);
-    const doctor = await this.service.updateProfile(userId, input);
+    const doctor = await this.service.updateProfile(userId, request.body);
 
     return reply.status(200).send({
       success: true,
@@ -63,11 +69,20 @@ export class DoctorsController {
     });
   };
 
-  verifyDoctor = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
+  verifyDoctor = async (
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body: VerifyDoctorInput;
+    }>,
+    reply: FastifyReply,
+  ) => {
     const adminId = request.user!.userId;
-    const input = verifyDoctorSchema.parse(request.body);
-    const doctor = await this.service.verifyDoctor(adminId, id, input);
+    const input = request.body;
+    const doctor = await this.service.verifyDoctor(
+      adminId,
+      request.params.id,
+      input,
+    );
 
     return reply.status(200).send({
       success: true,

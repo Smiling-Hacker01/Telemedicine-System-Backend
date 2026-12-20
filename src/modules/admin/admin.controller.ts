@@ -1,14 +1,6 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { adminService, AdminService } from "./admin.service.js";
-import { z } from "zod";
-
-const auditQuerySchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(50),
-  action: z.string().optional(),
-  resourceType: z.string().optional(),
-  actorId: z.string().uuid().optional(),
-});
+import type { AuditQueryInput } from "./admin.schemas.js";
 
 export class AdminController {
   constructor(private service: AdminService = adminService) {}
@@ -23,9 +15,11 @@ export class AdminController {
     });
   };
 
-  getAuditLogs = async (request: FastifyRequest, reply: FastifyReply) => {
-    const query = auditQuerySchema.parse(request.query);
-    const result = await this.service.getAuditLogs(query);
+  getAuditLogs = async (
+    request: FastifyRequest<{ Querystring: AuditQueryInput }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await this.service.getAuditLogs(request.query);
 
     return reply.status(200).send({
       success: true,

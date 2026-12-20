@@ -1,45 +1,49 @@
 import { z } from "zod";
 import { UserRole } from "@prisma/client";
+import {
+  email,
+  existingPassword,
+  newPassword,
+  phone,
+  text,
+} from "../../shared/validation/schemas.js";
+
+/** A 6-digit TOTP code. */
+const totpCode = z
+  .string()
+  .regex(/^\d{6}$/, "TOTP token must be exactly 6 digits");
 
 export const registerUserSchema = z.object({
-  email: z.string().email("Invalid email address").max(255),
-  password: z
-    .string()
-    .min(8, "Password must be at least 8 characters long")
-    .regex(/[A-Z]/, "Password must contain at least one uppercase letter")
-    .regex(/[a-z]/, "Password must contain at least one lowercase letter")
-    .regex(/[0-9]/, "Password must contain at least one digit")
-    .regex(
-      /[^A-Za-z0-9]/,
-      "Password must contain at least one special character",
-    ),
+  email,
+  password: newPassword,
+  // QA-02 (self-registration as ADMIN) is fixed in Phase 2.
   role: z.nativeEnum(UserRole).default(UserRole.PATIENT),
-  firstName: z.string().min(1, "First name is required").max(100),
-  lastName: z.string().min(1, "Last name is required").max(100),
-  phone: z.string().optional(),
+  firstName: text(1, 100),
+  lastName: text(1, 100),
+  phone: phone.optional(),
 });
 
 export const loginUserSchema = z.object({
-  email: z.string().email("Invalid email address"),
-  password: z.string().min(1, "Password is required"),
+  email,
+  password: existingPassword,
 });
 
 export const refreshTokenSchema = z.object({
-  refreshToken: z.string().min(1, "Refresh token is required"),
+  refreshToken: z.string().min(1, "Refresh token is required").max(4096),
 });
 
 export const verifyMfaSchema = z.object({
-  token: z.string().length(6, "TOTP token must be 6 digits"),
+  token: totpCode,
 });
 
 export const mfaLoginSchema = z.object({
-  mfaTicket: z.string().min(1, "MFA ticket is required"),
-  totpToken: z.string().length(6, "TOTP token must be 6 digits"),
+  mfaTicket: z.string().min(1, "MFA ticket is required").max(4096),
+  totpToken: totpCode,
 });
 
 export const mfaRecoveryLoginSchema = z.object({
-  mfaTicket: z.string().min(1, "MFA ticket is required"),
-  recoveryCode: z.string().min(6, "Recovery code is required"),
+  mfaTicket: z.string().min(1, "MFA ticket is required").max(4096),
+  recoveryCode: text(6, 32),
 });
 
 export type RegisterUserInput = z.infer<typeof registerUserSchema>;
