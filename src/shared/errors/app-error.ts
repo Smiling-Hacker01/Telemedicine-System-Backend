@@ -158,3 +158,22 @@ export class PaymentHoldExpiredError extends AppError {
     super(409, "PAYMENT_HOLD_EXPIRED", message);
   }
 }
+
+/**
+ * Stored PHI could not be decrypted (tampered ciphertext or wrong key). The
+ * record is withheld rather than served partially; the event is audited.
+ */
+export class PrescriptionIntegrityError extends AppError {
+  constructor(
+    message = "This prescription failed its integrity check and cannot be shown. The incident has been recorded.",
+  ) {
+    super(409, "PRESCRIPTION_INTEGRITY_FAILURE", message);
+  }
+}
+
+/** Clinical notes are editable while IN_PROGRESS and for a while after COMPLETED (D7). */
+export class ConsultationNotesLockedError extends AppError {
+  constructor(message: string) {
+    super(409, "CONSULTATION_NOTES_LOCKED", message);
+  }
+}

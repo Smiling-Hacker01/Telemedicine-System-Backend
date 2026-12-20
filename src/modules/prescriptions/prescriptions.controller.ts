@@ -4,6 +4,7 @@ import {
   PrescriptionsService,
 } from "./prescriptions.service.js";
 import type { CreatePrescriptionInput } from "./prescriptions.schemas.js";
+import { requestMeta } from "../../shared/http/request-meta.js";
 
 export class PrescriptionsController {
   constructor(private service: PrescriptionsService = prescriptionsService) {}
@@ -16,9 +17,7 @@ export class PrescriptionsController {
     const prescription = await this.service.createPrescription(
       userId,
       request.body,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      requestMeta(request),
     );
 
     return reply.status(201).send({
@@ -35,10 +34,8 @@ export class PrescriptionsController {
   ) => {
     const prescription = await this.service.getPrescriptionByConsultationId(
       request.params.consultationId,
-      {
-        userId: request.user!.userId,
-        role: request.user!.role,
-      },
+      { userId: request.user!.userId, role: request.user!.role },
+      requestMeta(request),
     );
 
     return reply.status(200).send({

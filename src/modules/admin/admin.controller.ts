@@ -1,6 +1,7 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { adminService, AdminService } from "./admin.service.js";
 import type { AuditQueryInput } from "./admin.schemas.js";
+import { toConsultationDto } from "../consultations/consultations.dto.js";
 
 export class AdminController {
   constructor(private service: AdminService = adminService) {}
@@ -10,7 +11,12 @@ export class AdminController {
 
     return reply.status(200).send({
       success: true,
-      data: dashboard,
+      data: {
+        ...dashboard,
+        recentBookings: dashboard.recentBookings.map((c) =>
+          toConsultationDto(c, { includeNotes: false }),
+        ),
+      },
       correlationId: request.correlationId,
     });
   };

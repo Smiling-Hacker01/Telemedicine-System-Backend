@@ -18,6 +18,7 @@ import {
   DoctorsRepository,
 } from "../doctors/doctors.repository.js";
 import { auditService } from "../../shared/security/audit.service.js";
+import type { RequestMeta } from "../../shared/http/request-meta.js";
 import {
   ValidationError,
   ConflictError,
@@ -50,7 +51,11 @@ export class AvailabilityService {
     return doctor.id;
   }
 
-  async createSlot(userId: string, input: CreateSlotInput) {
+  async createSlot(
+    userId: string,
+    input: CreateSlotInput,
+    meta: RequestMeta = {},
+  ) {
     const doctorId = await this.doctorIdFor(userId);
 
     const start = new Date(input.startTime);
@@ -95,6 +100,7 @@ export class AvailabilityService {
       resourceType: "AvailabilitySlot",
       resourceId: placement.slot.id,
       outcome: AuditOutcome.SUCCESS,
+      ...meta,
       metadata: {
         doctorId,
         startTime: start.toISOString(),
@@ -133,6 +139,7 @@ export class AvailabilityService {
   async bulkCreateSlots(
     userId: string,
     input: BulkCreateSlotsInput,
+    meta: RequestMeta = {},
   ): Promise<BulkCreateResult> {
     const doctorId = await this.doctorIdFor(userId);
     const windows = AvailabilityService.bulkWindows(input);
@@ -179,6 +186,7 @@ export class AvailabilityService {
       action: "AVAILABILITY_SLOTS_BULK_CREATED",
       resourceType: "AvailabilitySlot",
       outcome: AuditOutcome.SUCCESS,
+      ...meta,
       metadata: {
         doctorId,
         date: input.date,
@@ -205,7 +213,7 @@ export class AvailabilityService {
    * booking of the same slot (QA-25). Cancelling an already cancelled slot is
    * a no-op.
    */
-  async cancelSlot(userId: string, slotId: string) {
+  async cancelSlot(userId: string, slotId: string, meta: RequestMeta = {}) {
     const doctorId = await this.doctorIdFor(userId);
 
     const { slot, changed } = await withTransactionRetry(() =>
@@ -245,6 +253,7 @@ export class AvailabilityService {
         resourceType: "AvailabilitySlot",
         resourceId: slotId,
         outcome: AuditOutcome.SUCCESS,
+        ...meta,
         metadata: { doctorId },
       });
     }

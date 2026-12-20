@@ -24,6 +24,8 @@ import { idempotencyOnSend } from "../shared/middleware/idempotency.middleware.j
 export interface RouteTableEntry {
   method: string;
   url: string;
+  /** Status codes with a declared response schema (Phase 5: every API route). */
+  responseSchemas: string[];
 }
 
 declare module "fastify" {
@@ -51,7 +53,13 @@ export async function createApp(): Promise<FastifyInstance> {
     const methods = Array.isArray(route.method) ? route.method : [route.method];
     for (const method of methods) {
       if (method === "HEAD" || method === "OPTIONS") continue;
-      routeTable.push({ method, url: route.url });
+      routeTable.push({
+        method,
+        url: route.url,
+        responseSchemas: Object.keys(
+          (route.schema as { response?: object } | undefined)?.response ?? {},
+        ),
+      });
     }
   });
 

@@ -1,5 +1,7 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { doctorsService, DoctorsService } from "./doctors.service.js";
+import { requestMeta } from "../../shared/http/request-meta.js";
+import { toAdminDoctor, toOwnDoctor, toPublicDoctor } from "./doctors.dto.js";
 import type {
   CreateDoctorProfileInput,
   UpdateDoctorProfileInput,
@@ -13,30 +15,26 @@ export class DoctorsController {
     request: FastifyRequest<{ Body: CreateDoctorProfileInput }>,
     reply: FastifyReply,
   ) => {
-    const userId = request.user!.userId;
     const doctor = await this.service.createProfile(
-      userId,
+      request.user!.userId,
       request.body,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      requestMeta(request),
     );
 
     return reply.status(201).send({
       success: true,
       message: "Doctor profile created successfully",
-      data: { doctor },
+      data: { doctor: toOwnDoctor(doctor) },
       correlationId: request.correlationId,
     });
   };
 
   getMyProfile = async (request: FastifyRequest, reply: FastifyReply) => {
-    const userId = request.user!.userId;
-    const doctor = await this.service.getProfileByUserId(userId);
+    const doctor = await this.service.getProfileByUserId(request.user!.userId);
 
     return reply.status(200).send({
       success: true,
-      data: { doctor },
+      data: { doctor: toOwnDoctor(doctor) },
       correlationId: request.correlationId,
     });
   };
@@ -45,11 +43,24 @@ export class DoctorsController {
     request: FastifyRequest<{ Params: { id: string } }>,
     reply: FastifyReply,
   ) => {
-    const doctor = await this.service.getDoctorById(request.params.id);
+    const doctor = await this.service.getPublicDoctor(request.params.id);
 
     return reply.status(200).send({
       success: true,
-      data: { doctor },
+      data: { doctor: toPublicDoctor(doctor) },
+      correlationId: request.correlationId,
+    });
+  };
+
+  getDoctorForAdmin = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const doctor = await this.service.getDoctorForAdmin(request.params.id);
+
+    return reply.status(200).send({
+      success: true,
+      data: { doctor: toAdminDoctor(doctor) },
       correlationId: request.correlationId,
     });
   };
@@ -58,13 +69,16 @@ export class DoctorsController {
     request: FastifyRequest<{ Body: UpdateDoctorProfileInput }>,
     reply: FastifyReply,
   ) => {
-    const userId = request.user!.userId;
-    const doctor = await this.service.updateProfile(userId, request.body);
+    const doctor = await this.service.updateProfile(
+      request.user!.userId,
+      request.body,
+      requestMeta(request),
+    );
 
     return reply.status(200).send({
       success: true,
       message: "Doctor profile updated successfully",
-      data: { doctor },
+      data: { doctor: toOwnDoctor(doctor) },
       correlationId: request.correlationId,
     });
   };
@@ -76,18 +90,18 @@ export class DoctorsController {
     }>,
     reply: FastifyReply,
   ) => {
-    const adminId = request.user!.userId;
     const input = request.body;
     const doctor = await this.service.verifyDoctor(
-      adminId,
+      request.user!.userId,
       request.params.id,
       input,
+      requestMeta(request),
     );
 
     return reply.status(200).send({
       success: true,
       message: `Doctor status updated to ${input.isVerified ? "verified" : "unverified"}`,
-      data: { doctor },
+      data: { doctor: toAdminDoctor(doctor) },
       correlationId: request.correlationId,
     });
   };

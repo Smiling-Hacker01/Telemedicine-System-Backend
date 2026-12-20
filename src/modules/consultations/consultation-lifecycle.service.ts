@@ -7,6 +7,7 @@ import {
   UserRole,
   type Consultation,
 } from "@prisma/client";
+import type { RequestMeta } from "../../shared/http/request-meta.js";
 import { prisma } from "../../config/database.js";
 import { env } from "../../config/environment.js";
 import { logger } from "../../config/logger.js";
@@ -39,11 +40,7 @@ export interface CancelOutcome {
   refundPending: boolean;
 }
 
-export interface RequestMeta {
-  ipAddress?: string;
-  userAgent?: string;
-  correlationId?: string;
-}
+export type { RequestMeta };
 
 /** When an unpaid booking stops holding its slot. */
 export function paymentDeadline(c: {

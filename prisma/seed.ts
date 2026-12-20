@@ -1,6 +1,7 @@
 import { PrismaClient, UserRole, SlotStatus, ConsultationStatus, PaymentStatus } from '@prisma/client';
 import bcrypt from 'bcryptjs';
-import { encryptData, generateHmacSignature } from '../src/shared/security/crypto.js';
+import { encryptData } from '../src/shared/security/crypto.js';
+import { signPrescription } from '../src/modules/prescriptions/prescription-signature.js';
 import { env } from '../src/config/environment.js';
 
 const prisma = new PrismaClient();
@@ -69,7 +70,7 @@ async function main() {
     },
   ];
 
-  const seededDoctors: Array<{ id: string; userId: string; email: string }> = [];
+  const seededDoctors: Array<{ id: string; userId: string; email: string; licenseNumber: string }> = [];
 
   for (const doc of doctorsData) {
     const user = await prisma.user.upsert({
@@ -106,6 +107,7 @@ async function main() {
       id: user.doctor!.id,
       userId: user.id,
       email: user.email,
+      licenseNumber: user.doctor!.licenseNumber,
     });
     console.log(`✓ Seeded Doctor: ${doc.firstName} ${doc.lastName} (${doc.email})`);
   }
@@ -213,7 +215,13 @@ async function main() {
       actualStartTime: demoSlotStart,
       actualEndTime: demoSlotEnd,
       meetingLink: 'https://meet.amrutam.co.in/room/AMR-20261019-DEMO01',
-      notes: 'Initial consultation completed. Patient presented with digestive sluggishness.',
+      // Encrypted at rest (QA-39).
+      notes: encryptData('Digestive sluggishness after meals for three weeks.', env.DATA_ENCRYPTION_KEY),
+      clinicalNotes: encryptData(
+        'Initial consultation completed. Patient presented with digestive sluggishness.',
+        env.DATA_ENCRYPTION_KEY
+      ),
+      clinicalNotesUpdatedAt: demoSlotEnd,
     },
   });
 
@@ -251,9 +259,19 @@ async function main() {
   const encryptedDiagnosis = encryptData(rawDiagnosis, env.DATA_ENCRYPTION_KEY);
   const encryptedMeds = encryptData(JSON.stringify(medicationsList), env.DATA_ENCRYPTION_KEY);
   const encryptedAdvice = encryptData(advice, env.DATA_ENCRYPTION_KEY);
-  const signature = generateHmacSignature(
-    `${demoDoctor.id}:${demoConsultation.id}:${rawDiagnosis}:${JSON.stringify(medicationsList)}`,
-    env.DATA_ENCRYPTION_KEY
+  // Signature v2 (QA-37): canonical payload, dedicated signing key.
+  const { signature, signatureVersion } = signPrescription(
+    {
+      doctorId: demoDoctor.id,
+      licenseNumber: demoDoctor.licenseNumber,
+      consultationId: demoConsultation.id,
+      patientId: patient1.id,
+      diagnosis: rawDiagnosis,
+      medications: medicationsList,
+      advice,
+      version: 1,
+    },
+    env.PRESCRIPTION_SIGNING_KEY
   );
 
   await prisma.prescription.create({
@@ -265,6 +283,7 @@ async function main() {
       medications: encryptedMeds,
       advice: encryptedAdvice,
       digitalSignature: signature,
+      signatureVersion,
       version: 1,
       isImmutable: true,
     },

@@ -68,6 +68,11 @@ const environmentSchema = z.object({
   DATA_ENCRYPTION_KEY: z
     .string()
     .length(64, "DATA_ENCRYPTION_KEY must be a 64-char hex string (32 bytes)"),
+  // Prescription signatures (HMAC-SHA256). Deliberately not the encryption key:
+  // a leaked signing key must not expose PHI and the reverse.
+  PRESCRIPTION_SIGNING_KEY: z
+    .string()
+    .min(32, "PRESCRIPTION_SIGNING_KEY must be at least 32 characters"),
 
   // Rate Limiting
   RATE_LIMIT_MAX_PER_MINUTE: z.coerce.number().default(120),
@@ -100,11 +105,32 @@ const environmentSchema = z.object({
   CORS_ORIGIN: z.string().default("*"),
 });
 
-const refinedEnvironmentSchema = environmentSchema.refine(
-  (e) => e.JWT_ACCESS_SECRET !== e.JWT_MFA_SECRET,
-  {
-    message: "JWT_MFA_SECRET must differ from JWT_ACCESS_SECRET",
-    path: ["JWT_MFA_SECRET"],
+/** Secrets that must all be different: reusing one widens the blast radius of a leak. */
+const DISTINCT_SECRETS = [
+  "JWT_ACCESS_SECRET",
+  "JWT_MFA_SECRET",
+  "MFA_ENCRYPTION_KEY",
+  "DATA_ENCRYPTION_KEY",
+  "PRESCRIPTION_SIGNING_KEY",
+  "PAYMENT_WEBHOOK_SECRET",
+] as const;
+
+export const refinedEnvironmentSchema = environmentSchema.superRefine(
+  (e, ctx) => {
+    const seen = new Map<string, string>();
+    for (const name of DISTINCT_SECRETS) {
+      const value = e[name];
+      const earlier = seen.get(value);
+      if (earlier) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [name],
+          message: `${name} must differ from ${earlier}`,
+        });
+      } else {
+        seen.set(value, name);
+      }
+    }
   },
 );
 

@@ -17,6 +17,13 @@ import {
   type SandboxCompleteInput,
 } from "./payments.schemas.js";
 import { sandboxEnabled } from "./payments.service.js";
+import { z } from "zod";
+import { success } from "../../shared/http/response-schemas.js";
+import {
+  consultationPaymentSchema,
+  initiatedPaymentSchema,
+  webhookAckSchema,
+} from "./payments.dto.js";
 
 const tags = ["Payments"];
 /** Webhook bodies are small; anything bigger is not from the provider. */
@@ -28,7 +35,11 @@ export async function paymentsRoutes(fastify: FastifyInstance) {
   app.post<{ Body: InitiatePaymentInput }>(
     "/initiate",
     {
-      schema: { tags, body: initiatePaymentSchema },
+      schema: {
+        tags,
+        body: initiatePaymentSchema,
+        response: { 200: success(initiatedPaymentSchema) },
+      },
       preHandler: [authenticateToken, requireRoles([UserRole.PATIENT])],
     },
     paymentsController.initiate,
@@ -37,7 +48,13 @@ export async function paymentsRoutes(fastify: FastifyInstance) {
   app.get<{ Params: { consultationId: string } }>(
     "/consultation/:consultationId",
     {
-      schema: { tags, params: consultationIdParams },
+      schema: {
+        tags,
+        params: consultationIdParams,
+        response: {
+          200: success(z.object({ payment: consultationPaymentSchema })),
+        },
+      },
       preHandler: [authenticateToken],
     },
     paymentsController.getForConsultation,
@@ -53,7 +70,11 @@ export async function paymentsRoutes(fastify: FastifyInstance) {
       { parseAs: "buffer", bodyLimit: WEBHOOK_BODY_LIMIT },
       (_request, body, done) => done(null, body),
     );
-    webhook.post("/webhook", { schema: { tags } }, paymentsController.webhook);
+    webhook.post(
+      "/webhook",
+      { schema: { tags, response: { 200: webhookAckSchema } } },
+      paymentsController.webhook,
+    );
   });
 
   if (sandboxEnabled()) {

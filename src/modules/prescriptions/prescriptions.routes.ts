@@ -6,13 +6,19 @@ import {
   authenticateToken,
   requireRoles,
 } from "../../shared/middleware/auth.middleware.js";
+import { z } from "zod";
 import { consultationIdParams } from "../../shared/validation/schemas.js";
+import { success } from "../../shared/http/response-schemas.js";
+import { prescriptionSchema } from "./prescriptions.dto.js";
 import {
   createPrescriptionSchema,
   type CreatePrescriptionInput,
 } from "./prescriptions.schemas.js";
 
 const tags = ["Prescriptions"];
+const prescriptionResponse = success(
+  z.object({ prescription: prescriptionSchema }),
+);
 
 export async function prescriptionsRoutes(fastify: FastifyInstance) {
   const app = fastify.withTypeProvider<ZodTypeProvider>();
@@ -21,7 +27,11 @@ export async function prescriptionsRoutes(fastify: FastifyInstance) {
   app.post<{ Body: CreatePrescriptionInput }>(
     "/",
     {
-      schema: { tags, body: createPrescriptionSchema },
+      schema: {
+        tags,
+        body: createPrescriptionSchema,
+        response: { 201: prescriptionResponse },
+      },
       preHandler: [authenticateToken, requireRoles([UserRole.DOCTOR])],
     },
     prescriptionsController.createPrescription,
@@ -31,7 +41,11 @@ export async function prescriptionsRoutes(fastify: FastifyInstance) {
   app.get<{ Params: { consultationId: string } }>(
     "/consultation/:consultationId",
     {
-      schema: { tags, params: consultationIdParams },
+      schema: {
+        tags,
+        params: consultationIdParams,
+        response: { 200: prescriptionResponse },
+      },
       preHandler: [authenticateToken],
     },
     prescriptionsController.getPrescription,

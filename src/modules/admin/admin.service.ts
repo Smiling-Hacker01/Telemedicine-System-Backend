@@ -1,5 +1,6 @@
 import { ConsultationStatus, PaymentStatus, UserRole } from "@prisma/client";
 import { prisma } from "../../config/database.js";
+import { consultationViewInclude } from "../consultations/consultations.dto.js";
 
 export class AdminService {
   /**
@@ -41,8 +42,10 @@ export class AdminService {
         take: 10,
         orderBy: { createdAt: "desc" },
         include: {
-          patient: { select: { email: true, profile: true } },
+          patient: consultationViewInclude.patient,
+          slot: true,
           payment: true,
+          prescription: consultationViewInclude.prescription,
         },
       }),
     ]);

@@ -2,6 +2,7 @@ import { UserRole, AuditOutcome } from "@prisma/client";
 import {
   bookingsRepository,
   BookingsRepository,
+  type BookedConsultation,
 } from "./bookings.repository.js";
 import { auditService } from "../../shared/security/audit.service.js";
 import { consultationBookingsCounter } from "../../infrastructure/observability/metrics.js";
@@ -21,6 +22,7 @@ import {
   CancelBookingInput,
   QueryBookingsInput,
 } from "./bookings.schemas.js";
+import { auditConsultationView } from "../consultations/consultation-audit.js";
 
 type RequestingUser = { userId: string; role: UserRole };
 
@@ -74,29 +76,38 @@ export class BookingsService {
     return consultation;
   }
 
-  async getBookingById(bookingId: string, requestingUser: RequestingUser) {
+  async getBookingById(
+    bookingId: string,
+    requestingUser: RequestingUser,
+    meta: RequestMeta = {},
+  ) {
     const consultation = await this.repo.findById(bookingId);
     if (!consultation) {
       throw new NotFoundError("Consultation", bookingId);
     }
 
+    let denial: string | null = null;
     if (
       requestingUser.role === UserRole.PATIENT &&
       consultation.patientId !== requestingUser.userId
     ) {
-      throw new ForbiddenError(
-        "You can only view your own consultation bookings",
-      );
-    }
-
-    if (
+      denial = "You can only view your own consultation bookings";
+    } else if (
       requestingUser.role === UserRole.DOCTOR &&
       consultation.doctor.userId !== requestingUser.userId
     ) {
-      throw new ForbiddenError(
-        "You can only view consultations scheduled with you",
-      );
+      denial = "You can only view consultations scheduled with you";
     }
+
+    // QA-36: every read of a consultation is audited, a refused one too.
+    await auditConsultationView(
+      consultation.id,
+      requestingUser,
+      denial === null,
+      meta,
+      "bookings",
+    );
+    if (denial) throw new ForbiddenError(denial);
 
     return consultation;
   }
@@ -109,7 +120,7 @@ export class BookingsService {
     const limit = query.limit || 20;
     const skip = (page - 1) * limit;
 
-    let result: { items: unknown[]; total: number };
+    let result: { items: BookedConsultation[]; total: number };
     if (requestingUser.role === UserRole.DOCTOR) {
       // QA-03: resolve the doctor profile from the user, not from a booking id.
       const doctorId = await this.repo.findDoctorIdByUserId(
@@ -148,12 +159,13 @@ export class BookingsService {
     input: CancelBookingInput,
     meta: RequestMeta = {},
   ) {
-    return this.lifecycle.cancel(
+    await this.lifecycle.cancel(
       bookingId,
       requestingUser,
       input.cancellationReason,
       meta,
     );
+    return this.repo.findByIdOrThrow(bookingId);
   }
 }
 

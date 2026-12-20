@@ -156,28 +156,32 @@ model AvailabilitySlot {
 }
 
 model Consultation {
-  id                 String             @id @default(uuid()) @db.Uuid
-  bookingReference   String             @unique @db.VarChar(50)
-  patientId          String             @db.Uuid
-  doctorId           String             @db.Uuid
-  slotId             String             @db.Uuid
+  id                     String             @id @default(uuid()) @db.Uuid
+  bookingReference       String             @unique @db.VarChar(50)
+  patientId              String             @db.Uuid
+  doctorId               String             @db.Uuid
+  slotId                 String             @db.Uuid
   /// Equals slotId while the booking is active, NULL once cancelled. The unique
   /// index guarantees at most one active booking per slot (QA-49).
-  activeSlotId       String?            @unique @db.Uuid
+  activeSlotId           String?            @unique @db.Uuid
   /// An unpaid booking is cancelled after this time (PAYMENT_HOLD_MINUTES).
-  paymentDueAt       DateTime?          @db.Timestamptz(6)
-  status             ConsultationStatus @default(PENDING_PAYMENT)
-  consultationType   ConsultationType   @default(VIDEO)
-  scheduledStartTime DateTime           @db.Timestamptz(6)
-  scheduledEndTime   DateTime           @db.Timestamptz(6)
-  actualStartTime    DateTime?          @db.Timestamptz(6)
-  actualEndTime      DateTime?          @db.Timestamptz(6)
-  meetingLink        String?            @db.VarChar(500)
-  cancellationReason String?            @db.Text
-  cancelledBy        String?            @db.Uuid
-  notes              String?            @db.Text
-  createdAt          DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt          DateTime           @updatedAt @db.Timestamptz(6)
+  paymentDueAt           DateTime?          @db.Timestamptz(6)
+  status                 ConsultationStatus @default(PENDING_PAYMENT)
+  consultationType       ConsultationType   @default(VIDEO)
+  scheduledStartTime     DateTime           @db.Timestamptz(6)
+  scheduledEndTime       DateTime           @db.Timestamptz(6)
+  actualStartTime        DateTime?          @db.Timestamptz(6)
+  actualEndTime          DateTime?          @db.Timestamptz(6)
+  meetingLink            String?            @db.VarChar(500)
+  cancellationReason     String?            @db.Text
+  cancelledBy            String?            @db.Uuid
+  /// The patient's reason for the visit, given at booking. AES-256-GCM ciphertext.
+  notes                  String?            @db.Text
+  /// The assigned doctor's clinical notes (PATCH /consultations/:id/notes). AES-256-GCM ciphertext.
+  clinicalNotes          String?            @db.Text
+  clinicalNotesUpdatedAt DateTime?          @db.Timestamptz(6)
+  createdAt              DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt              DateTime           @updatedAt @db.Timestamptz(6)
 
   patient      User             @relation("PatientConsultations", fields: [patientId], references: [id])
   doctor       Doctor           @relation("DoctorConsultations", fields: [doctorId], references: [id])
@@ -201,7 +205,10 @@ model Prescription {
   diagnosis        String   @db.Text // Encrypted with AES-256-GCM
   medications      String   @db.Text // Encrypted JSON string of medications
   advice           String?  @db.Text // Encrypted
+  /// HMAC-SHA256 (hex) over the canonical v2 payload, keyed by PRESCRIPTION_SIGNING_KEY.
   digitalSignature String   @db.VarChar(255)
+  /// Signature scheme. Only 2 verifies; older rows read as signatureValid: false.
+  signatureVersion Int
   version          Int      @default(1)
   isImmutable      Boolean  @default(true)
   createdAt        DateTime @default(now()) @db.Timestamptz(6)

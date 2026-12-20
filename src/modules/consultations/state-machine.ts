@@ -98,3 +98,36 @@ export function canTransition(
 export function holdsSlot(status: ConsultationStatus): boolean {
   return status !== S.CANCELLED;
 }
+
+/** How long after completion the doctor may still amend clinical notes (D7). */
+export const CLINICAL_NOTES_EDIT_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Decision D7: clinical notes are written while the consultation is
+ * IN_PROGRESS, and may be amended for 24 hours after it is COMPLETED. Every
+ * other state (not started, cancelled, no-show) is locked.
+ */
+export function canEditClinicalNotes(
+  status: ConsultationStatus,
+  actualEndTime: Date | null,
+  now: Date = new Date(),
+): TransitionResult {
+  if (status === S.IN_PROGRESS) return { ok: true };
+  if (status === S.COMPLETED) {
+    if (
+      actualEndTime &&
+      now.getTime() - actualEndTime.getTime() <= CLINICAL_NOTES_EDIT_WINDOW_MS
+    ) {
+      return { ok: true };
+    }
+    return {
+      ok: false,
+      reason:
+        "Clinical notes can only be amended within 24 hours of completing the consultation",
+    };
+  }
+  return {
+    ok: false,
+    reason: `Clinical notes cannot be written while the consultation is ${status}`,
+  };
+}

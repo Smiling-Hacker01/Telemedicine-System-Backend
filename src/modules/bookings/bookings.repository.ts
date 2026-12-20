@@ -1,3 +1,4 @@
+import { randomUUID } from "crypto";
 import {
   Prisma,
   SlotStatus,
@@ -25,6 +26,11 @@ import {
   consultationLifecycle,
   type CancelOutcome,
 } from "../consultations/consultation-lifecycle.service.js";
+import {
+  consultationViewInclude,
+  type ConsultationView,
+} from "../consultations/consultations.dto.js";
+import { sealNote } from "../consultations/notes-crypto.js";
 
 export interface BookingTxParams {
   patientId: string;
@@ -33,26 +39,7 @@ export interface BookingTxParams {
   notes?: string;
 }
 
-const bookingInclude = {
-  doctor: {
-    include: { user: { select: { email: true, profile: true } } },
-  },
-  slot: true,
-} satisfies Prisma.ConsultationInclude;
-
-const detailInclude = {
-  doctor: {
-    include: { user: { select: { email: true, profile: true } } },
-  },
-  patient: { select: { id: true, email: true, profile: true } },
-  slot: true,
-  prescription: true,
-  payment: true,
-} satisfies Prisma.ConsultationInclude;
-
-export type BookedConsultation = Prisma.ConsultationGetPayload<{
-  include: typeof bookingInclude;
-}>;
+export type BookedConsultation = ConsultationView;
 
 export interface BookingResult {
   consultation: BookedConsultation;
@@ -168,10 +155,15 @@ export class BookingsRepository {
       data: { status: SlotStatus.BOOKED, heldUntil: null },
     });
 
-    // 6. Create the booking and its payment.
+    // 6. Create the booking and its payment in one statement, so the reply
+    // carries the payment too. One payment per consultation, so its id makes a
+    // stable key; the client's Idempotency-Key is scoped to the HTTP request,
+    // not the payment.
     const bookingReference = this.referenceGenerator(now);
+    const consultationId = randomUUID();
     const consultation = await tx.consultation.create({
       data: {
+        id: consultationId,
         bookingReference,
         patientId: params.patientId,
         doctorId: slot.doctorId,
@@ -185,21 +177,18 @@ export class BookingsRepository {
         scheduledStartTime: slot.startTime,
         scheduledEndTime: slot.endTime,
         meetingLink: `https://meet.amrutam.co.in/room/${bookingReference}`,
-        notes: params.notes,
+        // QA-39: encrypted at rest.
+        notes: sealNote(params.notes),
+        payment: {
+          create: {
+            amount: doctor.consultationFee,
+            currency: "INR",
+            status: PaymentStatus.INITIATED,
+            idempotencyKey: `pay_${consultationId}`,
+          },
+        },
       },
-      include: bookingInclude,
-    });
-
-    // One payment per consultation, so its id makes a stable key; the
-    // client's Idempotency-Key is scoped to the HTTP request, not the payment.
-    await tx.payment.create({
-      data: {
-        consultationId: consultation.id,
-        amount: doctor.consultationFee,
-        currency: "INR",
-        status: PaymentStatus.INITIATED,
-        idempotencyKey: `pay_${consultation.id}`,
-      },
+      include: consultationViewInclude,
     });
 
     return { consultation, expired };
@@ -208,14 +197,21 @@ export class BookingsRepository {
   async findById(id: string) {
     return prisma.consultation.findUnique({
       where: { id },
-      include: detailInclude,
+      include: consultationViewInclude,
+    });
+  }
+
+  async findByIdOrThrow(id: string) {
+    return prisma.consultation.findUniqueOrThrow({
+      where: { id },
+      include: consultationViewInclude,
     });
   }
 
   async findByBookingReference(bookingReference: string) {
     return prisma.consultation.findUnique({
       where: { bookingReference },
-      include: detailInclude,
+      include: consultationViewInclude,
     });
   }
 
@@ -241,13 +237,7 @@ export class BookingsRepository {
         skip,
         take,
         orderBy: [{ scheduledStartTime: "desc" }, { id: "asc" }],
-        include: {
-          doctor: {
-            include: { user: { select: { email: true, profile: true } } },
-          },
-          slot: true,
-          payment: true,
-        },
+        include: consultationViewInclude,
       }),
       prisma.consultation.count({ where }),
     ]);
@@ -269,11 +259,7 @@ export class BookingsRepository {
         skip,
         take,
         orderBy: [{ scheduledStartTime: "asc" }, { id: "asc" }],
-        include: {
-          patient: { select: { id: true, email: true, profile: true } },
-          slot: true,
-          payment: true,
-        },
+        include: consultationViewInclude,
       }),
       prisma.consultation.count({ where }),
     ]);

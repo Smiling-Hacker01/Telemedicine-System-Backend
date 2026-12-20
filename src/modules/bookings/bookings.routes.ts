@@ -7,7 +7,10 @@ import {
   requireRoles,
 } from "../../shared/middleware/auth.middleware.js";
 import { idempotencyMiddleware } from "../../shared/middleware/idempotency.middleware.js";
+import { z } from "zod";
 import { idParams } from "../../shared/validation/schemas.js";
+import { paginated, success } from "../../shared/http/response-schemas.js";
+import { consultationSchema } from "../consultations/consultations.dto.js";
 import {
   cancelBookingSchema,
   createBookingSchema,
@@ -18,6 +21,9 @@ import {
 } from "./bookings.schemas.js";
 
 const tags = ["Bookings"];
+const consultationResponse = success(
+  z.object({ consultation: consultationSchema }),
+);
 
 export async function bookingsRoutes(fastify: FastifyInstance) {
   const app = fastify.withTypeProvider<ZodTypeProvider>();
@@ -26,7 +32,11 @@ export async function bookingsRoutes(fastify: FastifyInstance) {
   app.post<{ Body: CreateBookingInput }>(
     "/",
     {
-      schema: { tags, body: createBookingSchema },
+      schema: {
+        tags,
+        body: createBookingSchema,
+        response: { 201: consultationResponse },
+      },
       preHandler: [
         authenticateToken,
         requireRoles([UserRole.PATIENT]),
@@ -40,7 +50,11 @@ export async function bookingsRoutes(fastify: FastifyInstance) {
   app.get<{ Querystring: QueryBookingsInput }>(
     "/my-bookings",
     {
-      schema: { tags, querystring: queryBookingsSchema },
+      schema: {
+        tags,
+        querystring: queryBookingsSchema,
+        response: { 200: paginated(consultationSchema) },
+      },
       preHandler: [
         authenticateToken,
         requireRoles([UserRole.PATIENT, UserRole.DOCTOR]),
@@ -52,7 +66,14 @@ export async function bookingsRoutes(fastify: FastifyInstance) {
   // Get specific booking by ID
   app.get<{ Params: { id: string } }>(
     "/:id",
-    { schema: { tags, params: idParams }, preHandler: [authenticateToken] },
+    {
+      schema: {
+        tags,
+        params: idParams,
+        response: { 200: consultationResponse },
+      },
+      preHandler: [authenticateToken],
+    },
     bookingsController.getBookingById,
   );
 
@@ -60,7 +81,12 @@ export async function bookingsRoutes(fastify: FastifyInstance) {
   app.post<{ Params: { id: string }; Body: CancelBookingInput }>(
     "/:id/cancel",
     {
-      schema: { tags, params: idParams, body: cancelBookingSchema },
+      schema: {
+        tags,
+        params: idParams,
+        body: cancelBookingSchema,
+        response: { 200: consultationResponse },
+      },
       preHandler: [authenticateToken],
     },
     bookingsController.cancelBooking,

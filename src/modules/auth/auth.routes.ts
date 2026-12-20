@@ -19,6 +19,7 @@ import {
   type SetupMfaInput,
   type VerifyMfaInput,
 } from "./auth.schemas.js";
+import { authResponses } from "./auth.dto.js";
 
 /** Credential endpoints get a much lower per-IP limit than the global one. */
 const authRateLimit = {
@@ -58,13 +59,20 @@ export async function authRoutes(fastify: FastifyInstance) {
   // Public credential routes
   app.post(
     "/register",
-    { schema: { tags, body: registerUserSchema }, config: authRateLimit },
+    {
+      schema: {
+        tags,
+        body: registerUserSchema,
+        response: authResponses.register,
+      },
+      config: authRateLimit,
+    },
     authController.register,
   );
   app.post<{ Body: LoginUserInput }>(
     "/login",
     {
-      schema: { tags, body: loginUserSchema },
+      schema: { tags, body: loginUserSchema, response: authResponses.login },
       config: authRateLimit,
       preHandler: [limitLoginByEmail],
     },
@@ -72,22 +80,42 @@ export async function authRoutes(fastify: FastifyInstance) {
   );
   app.post(
     "/refresh-token",
-    { schema: { tags, body: refreshTokenSchema }, config: authRateLimit },
+    {
+      schema: {
+        tags,
+        body: refreshTokenSchema,
+        response: authResponses.refresh,
+      },
+      config: authRateLimit,
+    },
     authController.refreshToken,
   );
   app.post(
     "/logout",
-    { schema: { tags, body: logoutSchema }, config: authRateLimit },
+    {
+      schema: { tags, body: logoutSchema, response: authResponses.noContent },
+      config: authRateLimit,
+    },
     authController.logout,
   );
   app.post(
     "/mfa/login",
-    { schema: { tags, body: mfaLoginSchema }, config: authRateLimit },
+    {
+      schema: { tags, body: mfaLoginSchema, response: authResponses.session },
+      config: authRateLimit,
+    },
     authController.verifyMfaLogin,
   );
   app.post(
     "/mfa/recovery-login",
-    { schema: { tags, body: mfaRecoveryLoginSchema }, config: authRateLimit },
+    {
+      schema: {
+        tags,
+        body: mfaRecoveryLoginSchema,
+        response: authResponses.recoveryLogin,
+      },
+      config: authRateLimit,
+    },
     authController.loginWithRecoveryCode,
   );
 
@@ -97,13 +125,17 @@ export async function authRoutes(fastify: FastifyInstance) {
 
   app.get(
     "/me",
-    { schema: { tags }, config: enrolment, preHandler: [authenticateToken] },
+    {
+      schema: { tags, response: authResponses.me },
+      config: enrolment,
+      preHandler: [authenticateToken],
+    },
     authController.me,
   );
   app.post<{ Body: SetupMfaInput }>(
     "/mfa/setup",
     {
-      schema: { tags, body: setupMfaSchema },
+      schema: { tags, body: setupMfaSchema, response: authResponses.setupMfa },
       config: enrolment,
       preHandler: [authenticateToken],
     },
@@ -112,7 +144,11 @@ export async function authRoutes(fastify: FastifyInstance) {
   app.post<{ Body: VerifyMfaInput }>(
     "/mfa/verify",
     {
-      schema: { tags, body: verifyMfaSchema },
+      schema: {
+        tags,
+        body: verifyMfaSchema,
+        response: authResponses.verifyMfa,
+      },
       config: enrolment,
       preHandler: [authenticateToken],
     },
@@ -121,14 +157,22 @@ export async function authRoutes(fastify: FastifyInstance) {
   app.post<{ Body: DisableMfaInput }>(
     "/mfa/disable",
     {
-      schema: { tags, body: disableMfaSchema },
+      schema: {
+        tags,
+        body: disableMfaSchema,
+        response: authResponses.disableMfa,
+      },
       preHandler: [authenticateToken],
     },
     authController.disableMfa,
   );
   app.post(
     "/logout-all",
-    { schema: { tags }, config: enrolment, preHandler: [authenticateToken] },
+    {
+      schema: { tags, response: authResponses.noContent },
+      config: enrolment,
+      preHandler: [authenticateToken],
+    },
     authController.logoutAll,
   );
 }
