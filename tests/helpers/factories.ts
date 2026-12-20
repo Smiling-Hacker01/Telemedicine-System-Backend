@@ -14,6 +14,8 @@ import {
 } from "@prisma/client";
 import { prisma } from "../../src/config/database.js";
 import { hashPassword } from "../../src/shared/security/hash.js";
+import { generateMfaSecret } from "../../src/shared/security/totp.js";
+import { generateRecoveryCodes } from "../../src/shared/security/recovery-codes.js";
 
 /** Password every factory-created user can log in with. */
 export const TEST_PASSWORD = "SecurePass123!";
@@ -186,6 +188,26 @@ export class TestData {
   }
 
   /** Deletes everything this file created, children first. Safe to call twice. */
+  /**
+   * A user with MFA fully enabled, stored exactly as production stores it
+   * (encrypted secret, hashed recovery codes). Returns the plaintext secret
+   * and recovery codes for the test to use.
+   */
+  async createMfaUser(opts: Parameters<TestData["createUser"]>[0] = {}) {
+    const user = await this.createUser(opts);
+    const mfa = generateMfaSecret(user.email);
+    const { codes, hashes } = generateRecoveryCodes();
+    const updated = await prisma.user.update({
+      where: { id: user.id },
+      data: {
+        mfaEnabled: true,
+        mfaSecret: mfa.encryptedSecret,
+        mfaRecoveryCodes: hashes,
+      },
+    });
+    return { user: updated, secret: mfa.secretBase32, recoveryCodes: codes };
+  }
+
   async cleanup(): Promise<void> {
     const userIds = [...this.userIds];
     if (userIds.length > 0) {

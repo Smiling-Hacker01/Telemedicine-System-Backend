@@ -10,6 +10,19 @@ if (nodeEnv === "test") {
   dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 }
 
+/** A duration like `30s`, `15m`, `12h` or `7d`. */
+const duration = z
+  .string()
+  .regex(/^\d+[smhd]$/, "must be a duration such as 15m, 12h or 7d");
+
+export function durationToSeconds(value: string): number {
+  const amount = Number(value.slice(0, -1));
+  const unit = value.slice(-1);
+  const factor =
+    unit === "s" ? 1 : unit === "m" ? 60 : unit === "h" ? 3600 : 86_400;
+  return amount * factor;
+}
+
 const environmentSchema = z.object({
   NODE_ENV: z
     .enum(["development", "production", "test"])
@@ -34,11 +47,15 @@ const environmentSchema = z.object({
   JWT_ACCESS_SECRET: z
     .string()
     .min(32, "JWT_ACCESS_SECRET must be at least 32 characters"),
-  JWT_REFRESH_SECRET: z
+  // Signs short-lived MFA challenge tickets; must differ from the access secret.
+  JWT_MFA_SECRET: z
     .string()
-    .min(32, "JWT_REFRESH_SECRET must be at least 32 characters"),
-  JWT_ACCESS_EXPIRY: z.string().default("15m"),
-  JWT_REFRESH_EXPIRY: z.string().default("7d"),
+    .min(32, "JWT_MFA_SECRET must be at least 32 characters"),
+  JWT_ACCESS_EXPIRY: duration.default("15m"),
+  // Refresh tokens are opaque random strings stored as SHA-256 hashes.
+  JWT_REFRESH_EXPIRY: duration.default("7d"),
+  // How long a user's auth state (active, role, token version) is cached.
+  AUTH_STATE_CACHE_TTL_SEC: z.coerce.number().int().min(0).max(300).default(30),
   PASSWORD_SALT_ROUNDS: z.coerce.number().default(12),
 
   // MFA
@@ -64,10 +81,18 @@ const environmentSchema = z.object({
   CORS_ORIGIN: z.string().default("*"),
 });
 
+const refinedEnvironmentSchema = environmentSchema.refine(
+  (e) => e.JWT_ACCESS_SECRET !== e.JWT_MFA_SECRET,
+  {
+    message: "JWT_MFA_SECRET must differ from JWT_ACCESS_SECRET",
+    path: ["JWT_MFA_SECRET"],
+  },
+);
+
 export type Environment = z.infer<typeof environmentSchema>;
 
 function validateEnv(): Environment {
-  const result = environmentSchema.safeParse(process.env);
+  const result = refinedEnvironmentSchema.safeParse(process.env);
   if (!result.success) {
     const errorDetails = result.error.errors
       .map((err) => `${err.path.join(".")}: ${err.message}`)

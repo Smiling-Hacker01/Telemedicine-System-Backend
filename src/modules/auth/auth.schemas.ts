@@ -16,8 +16,13 @@ const totpCode = z
 export const registerUserSchema = z.object({
   email,
   password: newPassword,
-  // QA-02 (self-registration as ADMIN) is fixed in Phase 2.
-  role: z.nativeEnum(UserRole).default(UserRole.PATIENT),
+  // Public sign-up is for patients and doctors only (QA-02). Admins are
+  // created by the seed script or an existing admin.
+  role: z
+    .enum([UserRole.PATIENT, UserRole.DOCTOR], {
+      errorMap: () => ({ message: "role must be PATIENT or DOCTOR" }),
+    })
+    .default(UserRole.PATIENT),
   firstName: text(1, 100),
   lastName: text(1, 100),
   phone: phone.optional(),
@@ -28,12 +33,26 @@ export const loginUserSchema = z.object({
   password: existingPassword,
 });
 
-export const refreshTokenSchema = z.object({
-  refreshToken: z.string().min(1, "Refresh token is required").max(4096),
-});
+const refreshToken = z.string().min(1, "Refresh token is required").max(512);
+
+export const refreshTokenSchema = z.object({ refreshToken });
+
+export const logoutSchema = z.object({ refreshToken });
 
 export const verifyMfaSchema = z.object({
   token: totpCode,
+});
+
+/** Re-enrolling while MFA is on needs a code from the current authenticator. */
+export const setupMfaSchema = z.preprocess(
+  // Fastify passes `null` when the request has no body.
+  (value) => value ?? {},
+  z.object({ totpToken: totpCode.optional() }),
+);
+
+export const disableMfaSchema = z.object({
+  password: existingPassword,
+  totpToken: totpCode,
 });
 
 export const mfaLoginSchema = z.object({
@@ -50,5 +69,8 @@ export type RegisterUserInput = z.infer<typeof registerUserSchema>;
 export type LoginUserInput = z.infer<typeof loginUserSchema>;
 export type RefreshTokenInput = z.infer<typeof refreshTokenSchema>;
 export type VerifyMfaInput = z.infer<typeof verifyMfaSchema>;
+export type SetupMfaInput = z.infer<typeof setupMfaSchema>;
+export type DisableMfaInput = z.infer<typeof disableMfaSchema>;
+export type LogoutInput = z.infer<typeof logoutSchema>;
 export type MfaLoginInput = z.infer<typeof mfaLoginSchema>;
 export type MfaRecoveryLoginInput = z.infer<typeof mfaRecoveryLoginSchema>;

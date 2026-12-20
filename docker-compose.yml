@@ -51,7 +51,7 @@ services:
       DATABASE_URL: postgresql://amrutam_user:amrutam_secure_pass@postgres:5432/amrutam_telemedicine?schema=public
       REDIS_URL: redis://redis:6379
       JWT_ACCESS_SECRET: prod_access_secret_min_32_characters_amrutam_telemed
-      JWT_REFRESH_SECRET: prod_refresh_secret_min_32_characters_amrutam_telemed
+      JWT_MFA_SECRET: prod_mfa_ticket_secret_min_32_characters_amrutam_telemed
       DATA_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       MFA_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
       PAYMENT_WEBHOOK_SECRET: whsec_production_secret_32_characters_amrutam

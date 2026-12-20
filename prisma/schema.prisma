@@ -52,25 +52,31 @@ enum AuditOutcome {
 }
 
 model User {
-  id                  String     @id @default(uuid()) @db.Uuid
-  email               String     @unique @db.VarChar(255)
-  passwordHash        String     @db.VarChar(255)
-  role                UserRole   @default(PATIENT)
-  isActive            Boolean    @default(true)
-  isEmailVerified     Boolean    @default(false)
-  mfaEnabled          Boolean    @default(false)
-  mfaSecret           String?    @db.Text
-  mfaRecoveryCodes    String[]   @default([])
-  failedLoginAttempts Int        @default(0)
-  lockedUntil         DateTime?  @db.Timestamptz(6)
-  createdAt           DateTime   @default(now()) @db.Timestamptz(6)
-  updatedAt           DateTime   @updatedAt @db.Timestamptz(6)
+  id                  String    @id @default(uuid()) @db.Uuid
+  email               String    @unique @db.VarChar(255)
+  passwordHash        String    @db.VarChar(255)
+  role                UserRole  @default(PATIENT)
+  isActive            Boolean   @default(true)
+  isEmailVerified     Boolean   @default(false)
+  mfaEnabled          Boolean   @default(false)
+  mfaSecret           String?   @db.Text
+  /// Encrypted TOTP secret awaiting confirmation via /auth/mfa/verify.
+  mfaPendingSecret    String?   @db.Text
+  /// SHA-256 hex digests of the unused recovery codes (never plaintext).
+  mfaRecoveryCodes    String[]  @default([])
+  /// Bumped to invalidate every access token issued before (logout-all).
+  tokenVersion        Int       @default(0)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime? @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
 
-  profile             Profile?
-  doctor              Doctor?
-  consultations       Consultation[] @relation("PatientConsultations")
-  prescriptions       Prescription[] @relation("PatientPrescriptions")
-  auditLogs           AuditLog[]     @relation("UserAuditLogs")
+  profile       Profile?
+  doctor        Doctor?
+  consultations Consultation[] @relation("PatientConsultations")
+  prescriptions Prescription[] @relation("PatientPrescriptions")
+  auditLogs     AuditLog[]     @relation("UserAuditLogs")
+  refreshTokens RefreshToken[]
 
   @@index([email])
   @@index([role])
@@ -91,30 +97,30 @@ model Profile {
   createdAt        DateTime  @default(now()) @db.Timestamptz(6)
   updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
 
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@map("profiles")
 }
 
 model Doctor {
-  id               String             @id @default(uuid()) @db.Uuid
-  userId           String             @unique @db.Uuid
-  licenseNumber    String             @unique @db.VarChar(100)
-  specialties      String[]
-  experienceYears  Int                @default(0)
-  consultationFee  Decimal            @db.Decimal(10, 2)
-  bio              String?            @db.Text
-  isVerified       Boolean            @default(false)
-  rating           Decimal            @default(5.00) @db.Decimal(3, 2)
-  totalReviews     Int                @default(0)
-  createdAt        DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt        DateTime           @updatedAt @db.Timestamptz(6)
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @unique @db.Uuid
+  licenseNumber   String   @unique @db.VarChar(100)
+  specialties     String[]
+  experienceYears Int      @default(0)
+  consultationFee Decimal  @db.Decimal(10, 2)
+  bio             String?  @db.Text
+  isVerified      Boolean  @default(false)
+  rating          Decimal  @default(5.00) @db.Decimal(3, 2)
+  totalReviews    Int      @default(0)
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(6)
 
-  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
   availabilitySlots AvailabilitySlot[]
-  consultations    Consultation[]     @relation("DoctorConsultations")
-  prescriptions    Prescription[]     @relation("DoctorPrescriptions")
+  consultations     Consultation[]     @relation("DoctorConsultations")
+  prescriptions     Prescription[]     @relation("DoctorPrescriptions")
 
   @@index([userId])
   @@index([isVerified])
@@ -123,16 +129,16 @@ model Doctor {
 }
 
 model AvailabilitySlot {
-  id          String        @id @default(uuid()) @db.Uuid
-  doctorId    String        @db.Uuid
-  startTime   DateTime      @db.Timestamptz(6)
-  endTime     DateTime      @db.Timestamptz(6)
-  status      SlotStatus    @default(AVAILABLE)
-  heldUntil   DateTime?     @db.Timestamptz(6)
-  createdAt   DateTime      @default(now()) @db.Timestamptz(6)
-  updatedAt   DateTime      @updatedAt @db.Timestamptz(6)
+  id        String     @id @default(uuid()) @db.Uuid
+  doctorId  String     @db.Uuid
+  startTime DateTime   @db.Timestamptz(6)
+  endTime   DateTime   @db.Timestamptz(6)
+  status    SlotStatus @default(AVAILABLE)
+  heldUntil DateTime?  @db.Timestamptz(6)
+  createdAt DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt DateTime   @updatedAt @db.Timestamptz(6)
 
-  doctor      Doctor        @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  doctor       Doctor        @relation(fields: [doctorId], references: [id], onDelete: Cascade)
   consultation Consultation?
 
   @@unique([doctorId, startTime, endTime])
@@ -160,11 +166,11 @@ model Consultation {
   createdAt          DateTime           @default(now()) @db.Timestamptz(6)
   updatedAt          DateTime           @updatedAt @db.Timestamptz(6)
 
-  patient            User               @relation("PatientConsultations", fields: [patientId], references: [id])
-  doctor             Doctor             @relation("DoctorConsultations", fields: [doctorId], references: [id])
-  slot               AvailabilitySlot   @relation(fields: [slotId], references: [id])
-  prescription       Prescription?
-  payment            Payment?
+  patient      User             @relation("PatientConsultations", fields: [patientId], references: [id])
+  doctor       Doctor           @relation("DoctorConsultations", fields: [doctorId], references: [id])
+  slot         AvailabilitySlot @relation(fields: [slotId], references: [id])
+  prescription Prescription?
+  payment      Payment?
 
   @@index([patientId, status])
   @@index([doctorId, status])
@@ -174,22 +180,22 @@ model Consultation {
 }
 
 model Prescription {
-  id               String       @id @default(uuid()) @db.Uuid
-  consultationId   String       @unique @db.Uuid
-  doctorId         String       @db.Uuid
-  patientId        String       @db.Uuid
-  diagnosis        String       @db.Text // Encrypted with AES-256-GCM
-  medications      String       @db.Text // Encrypted JSON string of medications
-  advice           String?      @db.Text // Encrypted
-  digitalSignature String       @db.VarChar(255)
-  version          Int          @default(1)
-  isImmutable      Boolean      @default(true)
-  createdAt        DateTime     @default(now()) @db.Timestamptz(6)
-  updatedAt        DateTime     @updatedAt @db.Timestamptz(6)
+  id               String   @id @default(uuid()) @db.Uuid
+  consultationId   String   @unique @db.Uuid
+  doctorId         String   @db.Uuid
+  patientId        String   @db.Uuid
+  diagnosis        String   @db.Text // Encrypted with AES-256-GCM
+  medications      String   @db.Text // Encrypted JSON string of medications
+  advice           String?  @db.Text // Encrypted
+  digitalSignature String   @db.VarChar(255)
+  version          Int      @default(1)
+  isImmutable      Boolean  @default(true)
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
 
-  consultation     Consultation @relation(fields: [consultationId], references: [id])
-  doctor           Doctor       @relation("DoctorPrescriptions", fields: [doctorId], references: [id])
-  patient          User         @relation("PatientPrescriptions", fields: [patientId], references: [id])
+  consultation Consultation @relation(fields: [consultationId], references: [id])
+  doctor       Doctor       @relation("DoctorPrescriptions", fields: [doctorId], references: [id])
+  patient      User         @relation("PatientPrescriptions", fields: [patientId], references: [id])
 
   @@index([consultationId])
   @@index([patientId])
@@ -198,20 +204,20 @@ model Prescription {
 }
 
 model Payment {
-  id                 String        @id @default(uuid()) @db.Uuid
-  consultationId     String        @unique @db.Uuid
-  amount             Decimal       @db.Decimal(10, 2)
-  currency           String        @default("INR") @db.VarChar(10)
-  status             PaymentStatus @default(INITIATED)
-  provider           String        @default("mock") @db.VarChar(50)
-  transactionId      String?       @unique @db.VarChar(100)
-  providerReference  String?       @db.VarChar(100)
-  idempotencyKey     String        @unique @db.VarChar(255)
-  metadata           Json?
-  createdAt          DateTime      @default(now()) @db.Timestamptz(6)
-  updatedAt          DateTime      @updatedAt @db.Timestamptz(6)
+  id                String        @id @default(uuid()) @db.Uuid
+  consultationId    String        @unique @db.Uuid
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("INR") @db.VarChar(10)
+  status            PaymentStatus @default(INITIATED)
+  provider          String        @default("mock") @db.VarChar(50)
+  transactionId     String?       @unique @db.VarChar(100)
+  providerReference String?       @db.VarChar(100)
+  idempotencyKey    String        @unique @db.VarChar(255)
+  metadata          Json?
+  createdAt         DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(6)
 
-  consultation       Consultation  @relation(fields: [consultationId], references: [id])
+  consultation Consultation @relation(fields: [consultationId], references: [id])
 
   @@index([consultationId])
   @@index([status])
@@ -220,20 +226,20 @@ model Payment {
 }
 
 model AuditLog {
-  id           String       @id @default(uuid()) @db.Uuid
-  actorId      String?      @db.Uuid
-  actorRole    String?      @db.VarChar(50)
-  action       String       @db.VarChar(100)
-  resourceType String       @db.VarChar(100)
-  resourceId   String?      @db.VarChar(100)
-  outcome      AuditOutcome @default(SUCCESS)
-  ipAddress    String?      @db.VarChar(45)
-  userAgent    String?      @db.VarChar(500)
-  correlationId String?     @db.VarChar(100)
-  metadata     Json?
-  timestamp    DateTime     @default(now()) @db.Timestamptz(6)
+  id            String       @id @default(uuid()) @db.Uuid
+  actorId       String?      @db.Uuid
+  actorRole     String?      @db.VarChar(50)
+  action        String       @db.VarChar(100)
+  resourceType  String       @db.VarChar(100)
+  resourceId    String?      @db.VarChar(100)
+  outcome       AuditOutcome @default(SUCCESS)
+  ipAddress     String?      @db.VarChar(45)
+  userAgent     String?      @db.VarChar(500)
+  correlationId String?      @db.VarChar(100)
+  metadata      Json?
+  timestamp     DateTime     @default(now()) @db.Timestamptz(6)
 
-  user         User?        @relation("UserAuditLogs", fields: [actorId], references: [id], onDelete: SetNull)
+  user User? @relation("UserAuditLogs", fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([actorId, action])
   @@index([resourceType, resourceId])
@@ -255,4 +261,28 @@ model IdempotencyRecord {
   @@index([key])
   @@index([expiresAt])
   @@map("idempotency_records")
+}
+
+/// One refresh token. Rotation creates a new row in the same family and
+/// revokes the old one; presenting a revoked token revokes the whole family.
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid
+  familyId     String    @db.Uuid
+  /// SHA-256 hex digest of the opaque token; the token itself is never stored.
+  tokenHash    String    @unique @db.VarChar(64)
+  mfaVerified  Boolean   @default(false)
+  expiresAt    DateTime  @db.Timestamptz(6)
+  revokedAt    DateTime? @db.Timestamptz(6)
+  replacedById String?   @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  ipAddress    String?   @db.VarChar(45)
+  userAgent    String?   @db.VarChar(500)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
 }

@@ -16,7 +16,7 @@ env:
   DATABASE_URL: postgresql://amrutam_user:amrutam_secure_pass@localhost:5434/amrutam_test?schema=public
   REDIS_URL: redis://localhost:6380
   JWT_ACCESS_SECRET: ci_test_jwt_access_secret_minimum_32_characters_long
-  JWT_REFRESH_SECRET: ci_test_jwt_refresh_secret_minimum_32_characters_long
+  JWT_MFA_SECRET: ci_test_jwt_mfa_ticket_secret_minimum_32_characters_long
   MFA_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   DATA_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
   PAYMENT_WEBHOOK_SECRET: whsec_ci_test_secret_32_characters_minimum_length

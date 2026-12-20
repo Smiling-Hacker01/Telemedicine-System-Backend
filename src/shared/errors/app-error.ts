@@ -69,12 +69,41 @@ export class UnprocessableEntityError extends AppError {
 
 export class TooManyRequestsError extends AppError {
   constructor(message = "Rate limit exceeded. Please try again later.") {
-    super(429, "TOO_MANY_REQUESTS", message);
+    // Same code the rate-limit plugin produces, so clients handle one value.
+    super(429, "RATE_LIMIT_EXCEEDED", message);
   }
 }
 
 export class InternalServerError extends AppError {
   constructor(message = "An unexpected internal error occurred") {
     super(500, "INTERNAL_SERVER_ERROR", message);
+  }
+}
+
+/** The route needs a session that completed MFA (admins always do). */
+export class MfaRequiredError extends AppError {
+  constructor(
+    message = "This action requires a session verified with multi-factor authentication",
+  ) {
+    super(403, "MFA_REQUIRED", message);
+  }
+}
+
+export class AccountDisabledError extends AppError {
+  constructor(message = "This account has been disabled") {
+    super(403, "ACCOUNT_DISABLED", message);
+  }
+}
+
+export class AccountLockedError extends AppError {
+  constructor(message: string) {
+    super(403, "ACCOUNT_LOCKED", message);
+  }
+}
+
+/** A dependency needed to answer safely (e.g. Redis for MFA counters) is down. */
+export class ServiceUnavailableError extends AppError {
+  constructor(message = "A required service is temporarily unavailable") {
+    super(503, "SERVICE_UNAVAILABLE", message);
   }
 }

@@ -1,10 +1,34 @@
 import { FastifyRequest, FastifyReply } from "fastify";
-import jwt from "jsonwebtoken";
 import { UserRole } from "@prisma/client";
-import { env } from "../../config/environment.js";
-import { UnauthorizedError, ForbiddenError } from "../errors/app-error.js";
-import { JwtUserPayload } from "../types/auth.types.js";
+import {
+  AppError,
+  ForbiddenError,
+  MfaRequiredError,
+  UnauthorizedError,
+} from "../errors/app-error.js";
+import { InvalidTokenError, verifyAccessToken } from "../security/tokens.js";
+import { getAuthState } from "../security/auth-state.js";
 
+declare module "fastify" {
+  interface FastifyContextConfig {
+    /**
+     * Lets an ADMIN whose session has not completed MFA use this route. Only
+     * for the routes needed to enrol in MFA (me, mfa/setup, mfa/verify, logout).
+     */
+    allowAdminWithoutMfa?: boolean;
+  }
+}
+
+/**
+ * Verifies the Bearer access token and the user's current state:
+ * 1. the token is a valid, unexpired *access* token (not an MFA ticket);
+ * 2. the user still exists, is active, and the token's version matches
+ *    (logout-all bumps the version);
+ * 3. the role comes from the database, so role changes apply immediately;
+ * 4. administrators need an MFA-verified session.
+ *
+ * Database failures propagate as 500s; only token problems are 401s.
+ */
 export async function authenticateToken(
   request: FastifyRequest,
   _reply: FastifyReply,
@@ -19,17 +43,39 @@ export async function authenticateToken(
     throw new UnauthorizedError("Empty Bearer token provided");
   }
 
+  let claims;
   try {
-    const decoded = jwt.verify(token, env.JWT_ACCESS_SECRET) as JwtUserPayload;
-    request.user = decoded;
+    claims = verifyAccessToken(token);
   } catch (err) {
-    if (err instanceof jwt.TokenExpiredError) {
-      throw new UnauthorizedError("Access token has expired");
-    }
-    if (err instanceof jwt.JsonWebTokenError) {
+    if (err instanceof InvalidTokenError) {
+      if (err.expired) {
+        throw new AppError(401, "TOKEN_EXPIRED", "Access token has expired");
+      }
       throw new UnauthorizedError("Invalid access token");
     }
-    throw new UnauthorizedError("Authentication failed");
+    throw err;
+  }
+
+  const state = await getAuthState(claims.userId);
+  if (!state || !state.isActive || state.tokenVersion !== claims.tokenVersion) {
+    throw new UnauthorizedError("This session is no longer valid");
+  }
+
+  request.user = {
+    userId: claims.userId,
+    email: claims.email,
+    role: state.role,
+    mfaVerified: claims.mfaVerified,
+  };
+
+  if (
+    state.role === UserRole.ADMIN &&
+    !claims.mfaVerified &&
+    request.routeOptions.config?.allowAdminWithoutMfa !== true
+  ) {
+    throw new MfaRequiredError(
+      "Administrators must sign in with multi-factor authentication. Enrol at /auth/mfa/setup if you have not yet.",
+    );
   }
 }
 

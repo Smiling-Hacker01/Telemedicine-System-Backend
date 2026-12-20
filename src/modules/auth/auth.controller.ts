@@ -1,13 +1,24 @@
 import { FastifyRequest, FastifyReply } from "fastify";
-import { authService, AuthService } from "./auth.service.js";
+import { authService, AuthService, RequestContext } from "./auth.service.js";
 import type {
-  RegisterUserInput,
+  DisableMfaInput,
   LoginUserInput,
-  RefreshTokenInput,
-  VerifyMfaInput,
+  LogoutInput,
   MfaLoginInput,
   MfaRecoveryLoginInput,
+  RefreshTokenInput,
+  RegisterUserInput,
+  SetupMfaInput,
+  VerifyMfaInput,
 } from "./auth.schemas.js";
+
+function contextOf(request: FastifyRequest): RequestContext {
+  return {
+    ip: request.ip,
+    userAgent: request.headers["user-agent"],
+    correlationId: request.correlationId,
+  };
+}
 
 export class AuthController {
   constructor(private service: AuthService = authService) {}
@@ -16,14 +27,10 @@ export class AuthController {
     request: FastifyRequest<{ Body: RegisterUserInput }>,
     reply: FastifyReply,
   ) => {
-    const input = request.body;
     const result = await this.service.register(
-      input,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      request.body,
+      contextOf(request),
     );
-
     return reply.status(201).send({
       success: true,
       message: "Account registered successfully",
@@ -36,14 +43,7 @@ export class AuthController {
     request: FastifyRequest<{ Body: LoginUserInput }>,
     reply: FastifyReply,
   ) => {
-    const input = request.body;
-    const result = await this.service.login(
-      input,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
-    );
-
+    const result = await this.service.login(request.body, contextOf(request));
     return reply.status(200).send({
       success: true,
       message: result.mfaRequired
@@ -58,14 +58,10 @@ export class AuthController {
     request: FastifyRequest<{ Body: MfaLoginInput }>,
     reply: FastifyReply,
   ) => {
-    const input = request.body;
     const result = await this.service.verifyMfaLogin(
-      input,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      request.body,
+      contextOf(request),
     );
-
     return reply.status(200).send({
       success: true,
       message: "MFA verification successful",
@@ -78,14 +74,10 @@ export class AuthController {
     request: FastifyRequest<{ Body: MfaRecoveryLoginInput }>,
     reply: FastifyReply,
   ) => {
-    const input = request.body;
     const result = await this.service.loginWithRecoveryCode(
-      input,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      request.body,
+      contextOf(request),
     );
-
     return reply.status(200).send({
       success: true,
       message: "Recovery code login successful",
@@ -94,19 +86,20 @@ export class AuthController {
     });
   };
 
-  setupMfa = async (request: FastifyRequest, reply: FastifyReply) => {
-    const userId = request.user!.userId;
-    const result = await this.service.setupMfa(userId);
-
+  setupMfa = async (
+    request: FastifyRequest<{ Body: SetupMfaInput }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await this.service.setupMfa(
+      request.user!.userId,
+      request.body ?? {},
+      contextOf(request),
+    );
     return reply.status(200).send({
       success: true,
       message:
-        "MFA setup initiated. Scan QR code or enter secret into Authenticator app.",
-      data: {
-        secret: result.secretBase32,
-        uri: result.uri,
-        recoveryCodes: result.recoveryCodes,
-      },
+        "MFA setup started. Add the secret to your authenticator app, then confirm with /auth/mfa/verify.",
+      data: result,
       correlationId: request.correlationId,
     });
   };
@@ -115,14 +108,33 @@ export class AuthController {
     request: FastifyRequest<{ Body: VerifyMfaInput }>,
     reply: FastifyReply,
   ) => {
-    const userId = request.user!.userId;
-    const input = request.body;
-    await this.service.verifyAndEnableMfa(userId, input);
-
+    const result = await this.service.verifyAndEnableMfa(
+      request.user!.userId,
+      request.body,
+      contextOf(request),
+    );
     return reply.status(200).send({
       success: true,
-      message: "MFA has been successfully verified and enabled on your account",
-      data: { mfaEnabled: true },
+      message:
+        "MFA is enabled. Store the recovery codes safely: they are shown only once.",
+      data: result,
+      correlationId: request.correlationId,
+    });
+  };
+
+  disableMfa = async (
+    request: FastifyRequest<{ Body: DisableMfaInput }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await this.service.disableMfa(
+      request.user!.userId,
+      request.body,
+      contextOf(request),
+    );
+    return reply.status(200).send({
+      success: true,
+      message: "MFA has been disabled",
+      data: result,
       correlationId: request.correlationId,
     });
   };
@@ -131,9 +143,10 @@ export class AuthController {
     request: FastifyRequest<{ Body: RefreshTokenInput }>,
     reply: FastifyReply,
   ) => {
-    const input = request.body;
-    const tokens = await this.service.refreshToken(input.refreshToken);
-
+    const tokens = await this.service.refreshToken(
+      request.body.refreshToken,
+      contextOf(request),
+    );
     return reply.status(200).send({
       success: true,
       message: "Tokens refreshed successfully",
@@ -142,10 +155,21 @@ export class AuthController {
     });
   };
 
-  me = async (request: FastifyRequest, reply: FastifyReply) => {
-    const userId = request.user!.userId;
-    const user = await this.service.getCurrentUser(userId);
+  logout = async (
+    request: FastifyRequest<{ Body: LogoutInput }>,
+    reply: FastifyReply,
+  ) => {
+    await this.service.logout(request.body.refreshToken, contextOf(request));
+    return reply.status(204).send();
+  };
 
+  logoutAll = async (request: FastifyRequest, reply: FastifyReply) => {
+    await this.service.logoutAll(request.user!.userId, contextOf(request));
+    return reply.status(204).send();
+  };
+
+  me = async (request: FastifyRequest, reply: FastifyReply) => {
+    const user = await this.service.getCurrentUser(request.user!.userId);
     return reply.status(200).send({
       success: true,
       data: { user },

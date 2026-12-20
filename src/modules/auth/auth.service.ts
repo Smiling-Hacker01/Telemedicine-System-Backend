@@ -1,73 +1,255 @@
-import jwt from "jsonwebtoken";
-import { AuditOutcome } from "@prisma/client";
+import crypto from "crypto";
+import { AuditOutcome, User, UserRole } from "@prisma/client";
 import { env } from "../../config/environment.js";
 import { authRepository, AuthRepository } from "./auth.repository.js";
 import { hashPassword, verifyPassword } from "../../shared/security/hash.js";
 import {
   generateMfaSecret,
   verifyMfaToken,
-  GeneratedMfaSecret,
 } from "../../shared/security/totp.js";
+import {
+  generateRecoveryCodes,
+  hashRecoveryCode,
+} from "../../shared/security/recovery-codes.js";
+import {
+  InvalidTokenError,
+  generateRefreshToken,
+  refreshTokenExpiry,
+  sha256Hex,
+  signAccessToken,
+  signMfaTicket,
+  verifyMfaTicket,
+} from "../../shared/security/tokens.js";
+import { invalidateAuthState } from "../../shared/security/auth-state.js";
 import { auditService } from "../../shared/security/audit.service.js";
 import {
+  AccountDisabledError,
+  AccountLockedError,
   ConflictError,
-  UnauthorizedError,
-  ValidationError,
   ForbiddenError,
   NotFoundError,
+  UnauthorizedError,
+  ValidationError,
 } from "../../shared/errors/app-error.js";
 import {
-  RegisterUserInput,
+  MAX_MFA_FAILURES_PER_TICKET,
+  consumeTicket,
+  isTicketBurned,
+  recordTicketFailure,
+} from "./mfa-ticket-guard.js";
+import type {
+  DisableMfaInput,
   LoginUserInput,
-  VerifyMfaInput,
   MfaLoginInput,
   MfaRecoveryLoginInput,
+  RegisterUserInput,
+  SetupMfaInput,
+  VerifyMfaInput,
 } from "./auth.schemas.js";
-import { AuthTokens, JwtUserPayload } from "../../shared/types/auth.types.js";
+import type { AuthTokens } from "../../shared/types/auth.types.js";
 
-const MAX_FAILED_ATTEMPTS = 5;
-const LOCKOUT_DURATION_MS = 15 * 60 * 1000; // 15 minutes
+/** Who is calling, for audit records and refresh-token metadata. */
+export interface RequestContext {
+  ip?: string;
+  userAgent?: string;
+  correlationId?: string;
+}
+
+type UserLike = Pick<User, "id" | "email" | "role" | "tokenVersion"> & {
+  profile?: { firstName: string; lastName: string } | null;
+  mfaEnabled?: boolean;
+};
+
+/** A bcrypt hash of a random password, for constant-time "no such user". */
+let dummyHashPromise: Promise<string> | null = null;
+function dummyHash(): Promise<string> {
+  dummyHashPromise ??= hashPassword(crypto.randomBytes(16).toString("hex"));
+  return dummyHashPromise;
+}
+
+const INVALID_CREDENTIALS = "Invalid email or password";
+const INVALID_TICKET = "Invalid or expired MFA ticket";
 
 export class AuthService {
   constructor(private repo: AuthRepository = authRepository) {}
 
-  private generateTokens(payload: JwtUserPayload): AuthTokens {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const accessExpiry = env.JWT_ACCESS_EXPIRY as any;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const refreshExpiry = env.JWT_REFRESH_EXPIRY as any;
+  // ---- helpers ------------------------------------------------------------
 
-    const accessToken = jwt.sign(payload, env.JWT_ACCESS_SECRET, {
-      expiresIn: accessExpiry,
-    });
-    const refreshToken = jwt.sign(payload, env.JWT_REFRESH_SECRET, {
-      expiresIn: refreshExpiry,
-    });
-
+  private publicUser(user: UserLike) {
     return {
-      accessToken,
-      refreshToken,
-      expiresIn: env.JWT_ACCESS_EXPIRY,
+      id: user.id,
+      email: user.email,
+      role: user.role,
+      firstName: user.profile?.firstName,
+      lastName: user.profile?.lastName,
+      mfaEnabled: user.mfaEnabled ?? false,
     };
   }
 
-  async register(
-    input: RegisterUserInput,
-    clientIp?: string,
-    userAgent?: string,
-    correlationId?: string,
+  private audit(
+    ctx: RequestContext,
+    user: Pick<User, "id" | "role"> | null,
+    action: string,
+    outcome: AuditOutcome,
+    metadata?: Record<string, unknown>,
   ) {
+    return auditService.record({
+      actorId: user?.id,
+      actorRole: user?.role,
+      action,
+      resourceType: "User",
+      resourceId: user?.id,
+      outcome,
+      ipAddress: ctx.ip,
+      userAgent: ctx.userAgent,
+      correlationId: ctx.correlationId,
+      metadata,
+    });
+  }
+
+  /**
+   * Starts a new session: an access token plus a refresh token in a new
+   * family. Rotation (refreshToken) continues the existing family instead.
+   */
+  private async issueSession(
+    user: UserLike,
+    mfaVerified: boolean,
+    ctx: RequestContext,
+  ): Promise<AuthTokens> {
+    const { token, tokenHash } = generateRefreshToken();
+    const expiresAt = refreshTokenExpiry();
+    await this.repo.createRefreshToken({
+      userId: user.id,
+      familyId: crypto.randomUUID(),
+      tokenHash,
+      mfaVerified,
+      expiresAt,
+      ipAddress: ctx.ip,
+      userAgent: ctx.userAgent?.slice(0, 500),
+    });
+    return {
+      accessToken: signAccessToken({
+        userId: user.id,
+        email: user.email,
+        role: user.role,
+        mfaVerified,
+        tokenVersion: user.tokenVersion,
+      }),
+      refreshToken: token,
+      expiresIn: env.JWT_ACCESS_EXPIRY,
+      refreshTokenExpiresAt: expiresAt.toISOString(),
+    };
+  }
+
+  private assertNotLocked(user: Pick<User, "lockedUntil">) {
+    if (user.lockedUntil && user.lockedUntil > new Date()) {
+      const minutes = Math.ceil(
+        (user.lockedUntil.getTime() - Date.now()) / 60_000,
+      );
+      throw new AccountLockedError(
+        `Account is temporarily locked due to multiple failed attempts. Try again in ${minutes} minute${minutes === 1 ? "" : "s"}.`,
+      );
+    }
+  }
+
+  /** Counts a failed credential (password, TOTP or recovery code). */
+  private async recordFailure(
+    user: Pick<User, "id" | "role">,
+    action: string,
+    ctx: RequestContext,
+  ) {
+    const { failedLoginAttempts, lockedUntil } =
+      await this.repo.recordFailedAttempt(user.id);
+    await this.audit(ctx, user, action, AuditOutcome.FAILURE, {
+      attempts: failedLoginAttempts,
+      locked: lockedUntil !== null && lockedUntil > new Date(),
+    });
+  }
+
+  /** Verifies an MFA ticket and loads its user for a second-factor login. */
+  private async openMfaChallenge(ticket: string, ctx: RequestContext) {
+    let claims;
+    try {
+      claims = verifyMfaTicket(ticket);
+    } catch (err) {
+      if (err instanceof InvalidTokenError) {
+        throw new UnauthorizedError(INVALID_TICKET);
+      }
+      throw err;
+    }
+
+    if (await isTicketBurned(claims.ticketId)) {
+      throw new UnauthorizedError(
+        "This MFA ticket can no longer be used. Please sign in again.",
+      );
+    }
+
+    const user = await this.repo.findById(claims.userId);
+    if (!user || !user.mfaEnabled || !user.mfaSecret) {
+      throw new UnauthorizedError(INVALID_TICKET);
+    }
+    if (!user.isActive) {
+      await this.audit(
+        ctx,
+        user,
+        "AUTH_MFA_LOGIN_BLOCKED_INACTIVE",
+        AuditOutcome.FAILURE,
+      );
+      throw new AccountDisabledError();
+    }
+    this.assertNotLocked(user);
+    return { user, ticketId: claims.ticketId };
+  }
+
+  private async failMfaAttempt(
+    user: Pick<User, "id" | "role">,
+    ticketId: string,
+    action: string,
+    ctx: RequestContext,
+  ) {
+    const failures = await recordTicketFailure(ticketId);
+    await this.recordFailure(user, action, ctx);
+    if (failures >= MAX_MFA_FAILURES_PER_TICKET) {
+      await this.audit(
+        ctx,
+        user,
+        "AUTH_MFA_TICKET_BURNED",
+        AuditOutcome.FAILURE,
+      );
+    }
+  }
+
+  /** Only the request that consumes the ticket may complete the login. */
+  private async completeMfaLogin(
+    user: UserLike & Pick<User, "isActive">,
+    ticketId: string,
+    action: string,
+    ctx: RequestContext,
+    metadata?: Record<string, unknown>,
+  ) {
+    if (!(await consumeTicket(ticketId))) {
+      throw new UnauthorizedError(
+        "This MFA ticket has already been used. Please sign in again.",
+      );
+    }
+    await this.repo.resetFailedLogin(user.id);
+    await this.audit(ctx, user, action, AuditOutcome.SUCCESS, metadata);
+    const tokens = await this.issueSession(user, true, ctx);
+    return { user: this.publicUser({ ...user, mfaEnabled: true }), tokens };
+  }
+
+  // ---- registration & password login -------------------------------------
+
+  async register(input: RegisterUserInput, ctx: RequestContext = {}) {
     const existing = await this.repo.findByEmail(input.email);
     if (existing) {
-      await auditService.record({
-        action: "AUTH_REGISTER_FAILED_DUPLICATE",
-        resourceType: "User",
-        outcome: AuditOutcome.FAILURE,
-        ipAddress: clientIp,
-        userAgent,
-        correlationId,
-        metadata: { email: input.email },
-      });
+      await this.audit(
+        ctx,
+        null,
+        "AUTH_REGISTER_FAILED_DUPLICATE",
+        AuditOutcome.FAILURE,
+        { email: input.email },
+      );
       throw new ConflictError(
         "An account with this email address already exists",
       );
@@ -83,385 +265,334 @@ export class AuthService {
       phone: input.phone,
     });
 
-    await auditService.record({
-      actorId: user.id,
-      actorRole: user.role,
-      action: "AUTH_REGISTER_SUCCESS",
-      resourceType: "User",
-      resourceId: user.id,
-      outcome: AuditOutcome.SUCCESS,
-      ipAddress: clientIp,
-      userAgent,
-      correlationId,
-    });
-
-    const tokens = this.generateTokens({
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      mfaVerified: false,
-    });
-
-    return {
-      user: {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        firstName: user.profile?.firstName,
-        lastName: user.profile?.lastName,
-        mfaEnabled: user.mfaEnabled,
-      },
-      tokens,
-    };
+    await this.audit(ctx, user, "AUTH_REGISTER_SUCCESS", AuditOutcome.SUCCESS);
+    const tokens = await this.issueSession(user, false, ctx);
+    return { user: this.publicUser(user), tokens };
   }
 
-  async login(
-    input: LoginUserInput,
-    clientIp?: string,
-    userAgent?: string,
-    correlationId?: string,
-  ) {
+  async login(input: LoginUserInput, ctx: RequestContext = {}) {
     const user = await this.repo.findByEmail(input.email);
     if (!user) {
-      // Mitigate account enumeration: perform dummy hash check
-      await hashPassword("dummy_password_timing_defense");
-      throw new UnauthorizedError("Invalid email or password");
+      // Same bcrypt cost as a real check, so timing does not reveal accounts.
+      await verifyPassword(input.password, await dummyHash());
+      throw new UnauthorizedError(INVALID_CREDENTIALS);
     }
 
-    // Check account lockout
     if (user.lockedUntil && user.lockedUntil > new Date()) {
-      const waitMinutes = Math.ceil(
-        (user.lockedUntil.getTime() - Date.now()) / (60 * 1000),
+      await this.audit(
+        ctx,
+        user,
+        "AUTH_LOGIN_BLOCKED_LOCKED_ACCOUNT",
+        AuditOutcome.FAILURE,
       );
-      await auditService.record({
-        actorId: user.id,
-        actorRole: user.role,
-        action: "AUTH_LOGIN_BLOCKED_LOCKED_ACCOUNT",
-        resourceType: "User",
-        resourceId: user.id,
-        outcome: AuditOutcome.FAILURE,
-        ipAddress: clientIp,
-        userAgent,
-        correlationId,
-      });
-      throw new ForbiddenError(
-        `Account is temporarily locked due to multiple failed login attempts. Try again in ${waitMinutes} minutes.`,
-      );
+      this.assertNotLocked(user);
     }
 
-    const isMatch = await verifyPassword(input.password, user.passwordHash);
-    if (!isMatch) {
-      const attempts = user.failedLoginAttempts + 1;
-      const lockedUntil =
-        attempts >= MAX_FAILED_ATTEMPTS
-          ? new Date(Date.now() + LOCKOUT_DURATION_MS)
-          : null;
-      await this.repo.updateFailedLogin(user.id, attempts, lockedUntil);
-
-      await auditService.record({
-        actorId: user.id,
-        actorRole: user.role,
-        action: "AUTH_LOGIN_FAILED_CREDENTIALS",
-        resourceType: "User",
-        resourceId: user.id,
-        outcome: AuditOutcome.FAILURE,
-        ipAddress: clientIp,
-        userAgent,
-        correlationId,
-        metadata: { attempts },
-      });
-
-      throw new UnauthorizedError("Invalid email or password");
+    if (!(await verifyPassword(input.password, user.passwordHash))) {
+      await this.recordFailure(user, "AUTH_LOGIN_FAILED_CREDENTIALS", ctx);
+      throw new UnauthorizedError(INVALID_CREDENTIALS);
     }
 
-    // Reset failed login counter on successful password verification
-    await this.repo.resetFailedLogin(user.id);
+    // Checked after the password so it cannot be used to probe for accounts.
+    if (!user.isActive) {
+      await this.audit(
+        ctx,
+        user,
+        "AUTH_LOGIN_BLOCKED_INACTIVE",
+        AuditOutcome.FAILURE,
+      );
+      throw new AccountDisabledError();
+    }
 
-    // If MFA is enabled, issue an ephemeral MFA challenge ticket
     if (user.mfaEnabled) {
-      const mfaTicket = jwt.sign(
-        {
-          userId: user.id,
-          email: user.email,
-          role: user.role,
-          isMfaChallenge: true,
-        },
-        env.JWT_ACCESS_SECRET,
-        { expiresIn: "5m" },
+      // The failure counter is reset only after the second factor succeeds,
+      // so wrong MFA codes keep counting towards the lockout.
+      await this.audit(
+        ctx,
+        user,
+        "AUTH_MFA_CHALLENGE_ISSUED",
+        AuditOutcome.SUCCESS,
       );
-
-      await auditService.record({
-        actorId: user.id,
-        actorRole: user.role,
-        action: "AUTH_MFA_CHALLENGE_ISSUED",
-        resourceType: "User",
-        resourceId: user.id,
-        outcome: AuditOutcome.SUCCESS,
-        ipAddress: clientIp,
-        userAgent,
-        correlationId,
-      });
-
       return {
-        mfaRequired: true,
-        mfaTicket,
-        user: {
-          id: user.id,
-          email: user.email,
-          role: user.role,
-        },
+        mfaRequired: true as const,
+        mfaTicket: signMfaTicket(user.id),
+        user: { id: user.id, email: user.email, role: user.role },
       };
     }
 
-    await auditService.record({
-      actorId: user.id,
-      actorRole: user.role,
-      action: "AUTH_LOGIN_SUCCESS",
-      resourceType: "User",
-      resourceId: user.id,
-      outcome: AuditOutcome.SUCCESS,
-      ipAddress: clientIp,
-      userAgent,
-      correlationId,
-    });
-
-    const tokens = this.generateTokens({
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      mfaVerified: false,
-    });
-
+    await this.repo.resetFailedLogin(user.id);
+    await this.audit(ctx, user, "AUTH_LOGIN_SUCCESS", AuditOutcome.SUCCESS);
+    const tokens = await this.issueSession(user, false, ctx);
     return {
-      mfaRequired: false,
-      user: {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        firstName: user.profile?.firstName,
-        lastName: user.profile?.lastName,
-        mfaEnabled: user.mfaEnabled,
-      },
+      mfaRequired: false as const,
+      user: this.publicUser(user),
       tokens,
+      ...(user.role === UserRole.ADMIN
+        ? {
+            notice:
+              "Administrators must enable multi-factor authentication before using admin features.",
+          }
+        : {}),
     };
   }
 
-  async verifyMfaLogin(
-    input: MfaLoginInput,
-    clientIp?: string,
-    userAgent?: string,
-    correlationId?: string,
-  ) {
-    let payload: { userId: string; email: string; isMfaChallenge?: boolean };
-    try {
-      payload = jwt.verify(input.mfaTicket, env.JWT_ACCESS_SECRET) as {
-        userId: string;
-        email: string;
-        isMfaChallenge?: boolean;
-      };
-    } catch {
-      throw new UnauthorizedError("Invalid or expired MFA ticket");
-    }
+  // ---- second factor -----------------------------------------------------
 
-    if (!payload.isMfaChallenge) {
-      throw new UnauthorizedError("Malformed MFA ticket");
-    }
+  async verifyMfaLogin(input: MfaLoginInput, ctx: RequestContext = {}) {
+    const { user, ticketId } = await this.openMfaChallenge(
+      input.mfaTicket,
+      ctx,
+    );
 
-    const user = await this.repo.findById(payload.userId);
-    if (!user || !user.mfaSecret) {
-      throw new UnauthorizedError("User does not have MFA configured");
-    }
-
-    const isValid = verifyMfaToken(input.totpToken, user.mfaSecret);
-    if (!isValid) {
-      await auditService.record({
-        actorId: user.id,
-        actorRole: user.role,
-        action: "AUTH_MFA_VERIFY_FAILED",
-        resourceType: "User",
-        resourceId: user.id,
-        outcome: AuditOutcome.FAILURE,
-        ipAddress: clientIp,
-        userAgent,
-        correlationId,
-      });
+    if (!verifyMfaToken(input.totpToken, user.mfaSecret!)) {
+      await this.failMfaAttempt(user, ticketId, "AUTH_MFA_VERIFY_FAILED", ctx);
       throw new UnauthorizedError("Invalid TOTP verification code");
     }
 
-    await auditService.record({
-      actorId: user.id,
-      actorRole: user.role,
-      action: "AUTH_MFA_LOGIN_SUCCESS",
-      resourceType: "User",
-      resourceId: user.id,
-      outcome: AuditOutcome.SUCCESS,
-      ipAddress: clientIp,
-      userAgent,
-      correlationId,
-    });
-
-    const tokens = this.generateTokens({
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      mfaVerified: true,
-    });
-
-    return {
-      user: {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        firstName: user.profile?.firstName,
-        lastName: user.profile?.lastName,
-        mfaEnabled: true,
-      },
-      tokens,
-    };
+    return this.completeMfaLogin(user, ticketId, "AUTH_MFA_LOGIN_SUCCESS", ctx);
   }
 
   async loginWithRecoveryCode(
     input: MfaRecoveryLoginInput,
-    clientIp?: string,
-    userAgent?: string,
-    correlationId?: string,
+    ctx: RequestContext = {},
   ) {
-    let payload: { userId: string; email: string; isMfaChallenge?: boolean };
-    try {
-      payload = jwt.verify(input.mfaTicket, env.JWT_ACCESS_SECRET) as {
-        userId: string;
-        email: string;
-        isMfaChallenge?: boolean;
-      };
-    } catch {
-      throw new UnauthorizedError("Invalid or expired MFA ticket");
-    }
+    const { user, ticketId } = await this.openMfaChallenge(
+      input.mfaTicket,
+      ctx,
+    );
 
-    const user = await this.repo.findById(payload.userId);
-    if (!user || !user.mfaEnabled) {
-      throw new UnauthorizedError("User not found or MFA not enabled");
-    }
-
-    const cleanInputCode = input.recoveryCode.trim().toUpperCase();
-    const codeIndex = user.mfaRecoveryCodes.indexOf(cleanInputCode);
-    if (codeIndex === -1) {
-      await auditService.record({
-        actorId: user.id,
-        actorRole: user.role,
-        action: "AUTH_MFA_RECOVERY_CODE_INVALID",
-        resourceType: "User",
-        resourceId: user.id,
-        outcome: AuditOutcome.FAILURE,
-        ipAddress: clientIp,
-        userAgent,
-        correlationId,
-      });
+    const consumed = await this.repo.consumeRecoveryCode(
+      user.id,
+      hashRecoveryCode(input.recoveryCode),
+    );
+    if (!consumed) {
+      await this.failMfaAttempt(
+        user,
+        ticketId,
+        "AUTH_MFA_RECOVERY_CODE_INVALID",
+        ctx,
+      );
       throw new UnauthorizedError("Invalid recovery code");
     }
 
-    // Burn the used recovery code
-    const remainingCodes = [...user.mfaRecoveryCodes];
-    remainingCodes.splice(codeIndex, 1);
-    await this.repo.updateRecoveryCodes(user.id, remainingCodes);
-
-    await auditService.record({
-      actorId: user.id,
-      actorRole: user.role,
-      action: "AUTH_MFA_RECOVERY_LOGIN_SUCCESS",
-      resourceType: "User",
-      resourceId: user.id,
-      outcome: AuditOutcome.SUCCESS,
-      ipAddress: clientIp,
-      userAgent,
-      correlationId,
-      metadata: { remainingCodesCount: remainingCodes.length },
-    });
-
-    const tokens = this.generateTokens({
-      userId: user.id,
-      email: user.email,
-      role: user.role,
-      mfaVerified: true,
-    });
-
-    return {
-      user: {
-        id: user.id,
-        email: user.email,
-        role: user.role,
-        firstName: user.profile?.firstName,
-        lastName: user.profile?.lastName,
-        mfaEnabled: true,
-      },
-      tokens,
-      remainingRecoveryCodes: remainingCodes.length,
-    };
+    const remaining = await this.repo.countRecoveryCodes(user.id);
+    const result = await this.completeMfaLogin(
+      user,
+      ticketId,
+      "AUTH_MFA_RECOVERY_LOGIN_SUCCESS",
+      ctx,
+      { remainingCodesCount: remaining },
+    );
+    return { ...result, remainingRecoveryCodes: remaining };
   }
 
-  async setupMfa(userId: string): Promise<GeneratedMfaSecret> {
+  // ---- MFA enrolment -----------------------------------------------------
+
+  /**
+   * Starts (or restarts) enrolment. Only the *pending* secret is written, so
+   * an abandoned setup never breaks a working authenticator (QA-11). When MFA
+   * is already on, a code from the current authenticator is required.
+   */
+  async setupMfa(
+    userId: string,
+    input: SetupMfaInput,
+    ctx: RequestContext = {},
+  ) {
     const user = await this.repo.findById(userId);
     if (!user) throw new NotFoundError("User", userId);
 
-    const mfaData = generateMfaSecret(user.email);
-    await this.repo.setMfaSecret(
-      userId,
-      mfaData.encryptedSecret,
-      mfaData.recoveryCodes,
-    );
+    if (user.mfaEnabled) {
+      if (
+        !input.totpToken ||
+        !user.mfaSecret ||
+        !verifyMfaToken(input.totpToken, user.mfaSecret)
+      ) {
+        await this.audit(
+          ctx,
+          user,
+          "AUTH_MFA_RESETUP_DENIED",
+          AuditOutcome.FAILURE,
+        );
+        throw new ForbiddenError(
+          "MFA is already enabled. Provide a current totpToken to enrol a new authenticator.",
+        );
+      }
+    }
 
-    return mfaData;
+    const secret = generateMfaSecret(user.email);
+    await this.repo.setPendingMfaSecret(userId, secret.encryptedSecret);
+    await this.audit(ctx, user, "AUTH_MFA_SETUP_STARTED", AuditOutcome.SUCCESS);
+    return { secret: secret.secretBase32, uri: secret.uri };
   }
 
+  /**
+   * Confirms enrolment with a code from the new authenticator, activates it,
+   * and returns fresh recovery codes (shown once) plus an MFA-verified
+   * session, so an administrator can continue straight away.
+   */
   async verifyAndEnableMfa(
     userId: string,
     input: VerifyMfaInput,
-  ): Promise<void> {
+    ctx: RequestContext = {},
+  ) {
     const user = await this.repo.findById(userId);
-    if (!user || !user.mfaSecret) {
+    if (!user) throw new NotFoundError("User", userId);
+    if (!user.mfaPendingSecret) {
       throw new ValidationError(
-        "MFA setup must be initiated before verification",
+        "No MFA enrolment in progress. Call /auth/mfa/setup first.",
       );
     }
-
-    const isValid = verifyMfaToken(input.token, user.mfaSecret);
-    if (!isValid) {
+    if (!verifyMfaToken(input.token, user.mfaPendingSecret)) {
       throw new ValidationError("Invalid 6-digit TOTP verification code");
     }
 
-    await this.repo.enableMfa(userId);
+    const { codes, hashes } = generateRecoveryCodes();
+    const activated = await this.repo.activatePendingMfa(
+      userId,
+      user.mfaPendingSecret,
+      hashes,
+    );
+    if (!activated) {
+      throw new ConflictError(
+        "MFA enrolment changed while verifying. Start again with /auth/mfa/setup.",
+      );
+    }
 
-    await auditService.record({
-      actorId: userId,
-      actorRole: user.role,
-      action: "AUTH_MFA_ENABLED",
-      resourceType: "User",
-      resourceId: userId,
-      outcome: AuditOutcome.SUCCESS,
-    });
+    await this.audit(ctx, user, "AUTH_MFA_ENABLED", AuditOutcome.SUCCESS);
+    const tokens = await this.issueSession(user, true, ctx);
+    return { mfaEnabled: true, recoveryCodes: codes, tokens };
   }
 
-  async refreshToken(refreshToken: string): Promise<AuthTokens> {
-    try {
-      const decoded = jwt.verify(
-        refreshToken,
-        env.JWT_REFRESH_SECRET,
-      ) as JwtUserPayload;
-      const user = await this.repo.findById(decoded.userId);
-      if (!user || !user.isActive) {
-        throw new UnauthorizedError(
-          "User account is inactive or no longer exists",
-        );
-      }
+  async disableMfa(
+    userId: string,
+    input: DisableMfaInput,
+    ctx: RequestContext = {},
+  ) {
+    const user = await this.repo.findById(userId);
+    if (!user) throw new NotFoundError("User", userId);
+    if (user.role === UserRole.ADMIN) {
+      throw new ForbiddenError("Administrators cannot disable MFA");
+    }
+    if (!user.mfaEnabled || !user.mfaSecret) {
+      throw new ValidationError("MFA is not enabled on this account");
+    }
+    const passwordOk = await verifyPassword(input.password, user.passwordHash);
+    const totpOk = verifyMfaToken(input.totpToken, user.mfaSecret);
+    if (!passwordOk || !totpOk) {
+      await this.recordFailure(user, "AUTH_MFA_DISABLE_FAILED", ctx);
+      throw new UnauthorizedError("Invalid password or TOTP code");
+    }
 
-      return this.generateTokens({
-        userId: user.id,
-        email: user.email,
-        role: user.role,
-        mfaVerified: decoded.mfaVerified,
-      });
-    } catch {
+    await this.repo.disableMfa(userId);
+    await this.audit(ctx, user, "AUTH_MFA_DISABLED", AuditOutcome.SUCCESS);
+    return { mfaEnabled: false };
+  }
+
+  // ---- refresh & logout --------------------------------------------------
+
+  /**
+   * Rotates a refresh token. Presenting a token that was already rotated or
+   * revoked means it was copied: the whole family is revoked (QA-40).
+   * Only token problems become 401; database failures propagate as 500s.
+   */
+  async refreshToken(
+    presented: string,
+    ctx: RequestContext = {},
+  ): Promise<AuthTokens> {
+    const record = await this.repo.findRefreshTokenByHash(sha256Hex(presented));
+    if (!record) {
       throw new UnauthorizedError("Invalid or expired refresh token");
     }
+
+    if (record.revokedAt) {
+      const revoked = await this.repo.revokeFamily(record.familyId);
+      await this.audit(
+        ctx,
+        record.user,
+        "AUTH_REFRESH_TOKEN_REUSE_DETECTED",
+        AuditOutcome.FAILURE,
+        { familyId: record.familyId, revokedTokens: revoked },
+      );
+      throw new UnauthorizedError("Invalid or expired refresh token");
+    }
+
+    if (record.expiresAt <= new Date()) {
+      throw new UnauthorizedError("Invalid or expired refresh token");
+    }
+
+    if (!record.user.isActive) {
+      await this.repo.revokeFamily(record.familyId);
+      throw new UnauthorizedError("Invalid or expired refresh token");
+    }
+
+    const { token, tokenHash } = generateRefreshToken();
+    const newId = crypto.randomUUID();
+    const expiresAt = refreshTokenExpiry();
+    const rotated = await this.repo.transaction(async (tx) => {
+      // Conditional revoke: of two concurrent refreshes only one wins.
+      if (!(await this.repo.revokeIfActive(record.id, newId, tx))) {
+        return false;
+      }
+      await this.repo.createRefreshToken(
+        {
+          id: newId,
+          userId: record.userId,
+          familyId: record.familyId,
+          tokenHash,
+          mfaVerified: record.mfaVerified,
+          expiresAt,
+          ipAddress: ctx.ip,
+          userAgent: ctx.userAgent?.slice(0, 500),
+        },
+        tx,
+      );
+      return true;
+    });
+
+    if (!rotated) {
+      await this.repo.revokeFamily(record.familyId);
+      await this.audit(
+        ctx,
+        record.user,
+        "AUTH_REFRESH_TOKEN_REUSE_DETECTED",
+        AuditOutcome.FAILURE,
+        { familyId: record.familyId, concurrent: true },
+      );
+      throw new UnauthorizedError("Invalid or expired refresh token");
+    }
+
+    return {
+      accessToken: signAccessToken({
+        userId: record.user.id,
+        email: record.user.email,
+        role: record.user.role,
+        mfaVerified: record.mfaVerified,
+        tokenVersion: record.user.tokenVersion,
+      }),
+      refreshToken: token,
+      expiresIn: env.JWT_ACCESS_EXPIRY,
+      refreshTokenExpiresAt: expiresAt.toISOString(),
+    };
+  }
+
+  /** Ends the session the refresh token belongs to. Idempotent. */
+  async logout(presented: string, ctx: RequestContext = {}) {
+    const record = await this.repo.findRefreshTokenByHash(sha256Hex(presented));
+    if (!record) return;
+    await this.repo.revokeFamily(record.familyId);
+    await this.audit(ctx, record.user, "AUTH_LOGOUT", AuditOutcome.SUCCESS);
+  }
+
+  /** Ends every session: revokes refresh tokens and invalidates access tokens. */
+  async logoutAll(userId: string, ctx: RequestContext = {}) {
+    const user = await this.repo.findById(userId);
+    if (!user) throw new NotFoundError("User", userId);
+    await this.repo.bumpTokenVersion(userId);
+    const revoked = await this.repo.revokeAllForUser(userId);
+    await invalidateAuthState(userId);
+    await this.audit(ctx, user, "AUTH_LOGOUT_ALL", AuditOutcome.SUCCESS, {
+      revokedTokens: revoked,
+    });
   }
 
   async getCurrentUser(userId: string) {

@@ -3,6 +3,7 @@ import { FastifyInstance } from "fastify";
 import { UserRole, SlotStatus } from "@prisma/client";
 import { createApp } from "../../src/app/create-app.js";
 import { prisma } from "../../src/config/database.js";
+import { accessTokenFor } from "../helpers/index.js";
 
 describe("Doctor Search & Admin Analytics Integration", () => {
   let app: FastifyInstance;
@@ -25,27 +26,9 @@ describe("Doctor Search & Admin Analytics Integration", () => {
       },
     });
     adminId = adminUser.id;
-
-    // Login admin to get valid token
-    await app.inject({
-      method: "POST",
-      url: "/api/v1/auth/login",
-      payload: { email: adminUser.email, password: "dummy" }, // dummy won't match, let's create real password
-    });
-    // Let's register real admin through API
-    const realAdminRes = await app.inject({
-      method: "POST",
-      url: "/api/v1/auth/register",
-      payload: {
-        email: `realadmin.${Date.now()}@amrutam.co.in`,
-        password: "AdminPassword123!",
-        role: UserRole.ADMIN,
-        firstName: "System",
-        lastName: "Administrator",
-      },
-    });
-    adminToken = realAdminRes.json().data.tokens.accessToken;
-    adminId = realAdminRes.json().data.user.id;
+    // Public registration cannot create admins (QA-02), and admin routes need
+    // an MFA-verified session, so mint one directly.
+    adminToken = accessTokenFor(adminUser, { mfaVerified: true });
 
     // 2. Create verified doctor with slots
     const docRes = await app.inject({

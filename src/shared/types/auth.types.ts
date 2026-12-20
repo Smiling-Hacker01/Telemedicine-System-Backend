@@ -1,16 +1,21 @@
 import { UserRole } from "@prisma/client";
 
+/** The authenticated caller, set on `request.user` by authenticateToken. */
 export interface JwtUserPayload {
   userId: string;
   email: string;
+  /** Current role from the database (not the token). */
   role: UserRole;
-  mfaVerified?: boolean;
+  mfaVerified: boolean;
 }
 
 export interface AuthTokens {
   accessToken: string;
+  /** Opaque; rotate on every use. */
   refreshToken: string;
+  /** Access token lifetime, e.g. "15m". */
   expiresIn: string;
+  refreshTokenExpiresAt: string;
 }
 
 export interface AuthenticatedUser {
