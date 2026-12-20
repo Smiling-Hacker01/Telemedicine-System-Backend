@@ -313,6 +313,26 @@ Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
 | 44 | Generate `docs/api/openapi.json` from the route schemas (`scripts/generate-openapi.ts`); CI fails if the committed file differs from the generated one | The contract test checks that every route has request **and** response schemas and that `components.schemas` isn't empty |
 | 47 (seed) | Seed uses `upsert` everywhere with stable natural keys | `db:seed` twice → no error and the same row counts |
 
+**As built (2026-12-20)**
+- **Metric labels (QA-48a):** `route` is the matched route pattern, or `UNMATCHED` (`routeLabel()`), so the number of series is bounded by the route table. 500 unknown URLs add only `UNMATCHED`, and an id never appears in a label. The unused `amrutam_active_availability_slots` gauge (never set) is removed.
+- **`/metrics` access (QA-48b):** new optional `METRICS_TOKEN` (min 32 characters, distinct from every other secret).
+  - When it is set, a scrape needs `Authorization: Bearer <token>`, compared in constant time over SHA-256 digests. Anything else is `401 UNAUTHORIZED` with `WWW-Authenticate: Bearer realm="metrics"`.
+  - Unset in production, `/metrics` is a `404`; unset elsewhere, it is open.
+  - The route is always registered, so the route table and API document never depend on configuration.
+  - `/metrics` is no longer exempt from rate limiting.
+- **API docs:** new `ENABLE_API_DOCS` (`true`/`false`). The Swagger UI and `/docs/json` default to on outside production and off in production. The document itself is always built.
+- **404 floods (found on the way):** `@fastify/rate-limit` skips the not-found handler by default, so unknown URLs were unlimited. They now share the per-IP limit (`429` after `RATE_LIMIT_MAX_PER_MINUTE`).
+- **OpenAPI (QA-44):**
+  - 19 shared DTOs (`src/app/api-components.ts`) are `components.schemas`, and every identical inline copy becomes a `$ref`, including nested ones.
+  - `scripts/generate-openapi.ts` (`npm run openapi:generate`) writes `docs/api/openapi.json`; `--check` (`npm run openapi:check`, a new CI step) fails when the committed file differs. A contract test asserts the same.
+  - Servers are relative (`/`), so the file does not depend on `PORT`.
+  - The committed file was stale (31 of 40 paths); it is now generated.
+  - `/healthz` and `/readyz` have response schemas.
+  - The route table records request schemas, and a contract test requires a params schema for every path parameter and a body schema for every write. The exceptions are the webhook (verified on its raw bytes) and `logout-all` (no input).
+  - `scripts/export-openapi.ts` is replaced.
+- **Seed (QA-47b):** every record is keyed on a natural key: email, licence, doctor plus slot times, and booking reference. The demo consultation, payment and prescription are created once, in one transaction. Slot times are 10:00–14:30 in `DEFAULT_TIMEZONE`, no longer the server's local time. Two runs leave identical row counts (users, doctors, slots, consultations, payments, prescriptions), checked by the regression test on a throwaway database.
+- **Also:** removed the deprecated, no-op `disableRequestLogging` Fastify option (Fastify has no logger here; Pino logs requests).
+
 ---
 
 ## 4b. Audit-Gap Features (Phases 8–13)
@@ -451,6 +471,10 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | Specialty search is case-insensitive and exact on the whole specialty | 6 |
 | New `GET /admin/doctors` and `GET /admin/bookings`; audit logs accept `outcome`, `from` and `to`; dashboard `recentBookings` include the doctor | 6 |
 | Env: `DATABASE_POOL_MIN` removed; `DATABASE_POOL_MAX` now sets the pool (do not put `connection_limit` in `DATABASE_URL`); new `DEFAULT_TIMEZONE`; every Redis key is under `REDIS_KEY_PREFIX` | 6 |
+| `/metrics` needs `Authorization: Bearer $METRICS_TOKEN` when `METRICS_TOKEN` is set (and is `404` in production without it); its `route` label is the pattern or `UNMATCHED` | 7 |
+| Swagger UI and `/docs/json` are off in production unless `ENABLE_API_DOCS=true` | 7 |
+| Unknown URLs (`404`) and `/metrics` count against the rate limit | 7 |
+| `docs/api/openapi.json` uses named components (`$ref`) and relative servers; regenerate with `npm run openapi:generate` | 7 |
 
 ---
 

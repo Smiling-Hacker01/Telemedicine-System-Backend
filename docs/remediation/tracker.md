@@ -50,11 +50,11 @@ Status: `open`, `in progress`, `partial` (the regression test passes; part of th
 | 41 | 4 | phase4-payments › QA-41 | fixed | Phase 4 PR |
 | 42 | 6 | phase6-search-admin › QA-42a, 42b | fixed | Phase 6 PR |
 | 43 | 1 | phase1-validation › QA-43a, 43b | fixed | Phase 1 PR |
-| 44 | 7 | phase7-observability › QA-44 | open | |
+| 44 | 7 | phase7-observability › QA-44 | fixed | Phase 7 PR |
 | 45 | 1 | phase1-validation › QA-45a, 45b, 45c | fixed | Phase 1 PR |
 | 46 | 3 | phase3-booking › QA-46 | fixed | Phase 3 PR |
-| 47 | 5, 7 | phase5-phi › QA-47a (audit); phase7 › QA-47b (seed) | partial: 47a fixed (Phase 5); 47b open (Phase 7) | Phase 5 PR |
-| 48 | 7 | phase7-observability › QA-48a, 48b | open | |
+| 47 | 5, 7 | phase5-phi › QA-47a (audit); phase7 › QA-47b (seed) | fixed: 47a (Phase 5), 47b (Phase 7) | Phase 5, Phase 7 PRs |
+| 48 | 7 | phase7-observability › QA-48a, 48b | fixed | Phase 7 PR |
 | 49 | 3 | phase3-booking › QA-49 | fixed | Phase 3 PR |
 | 50 | 3 | phase3-booking › QA-50 | fixed | Phase 3 PR |
 | 51 | 2 | phase2-auth › QA-51a, 51b | fixed | Phase 2 PR |
@@ -64,3 +64,5 @@ Status: `open`, `in progress`, `partial` (the regression test passes; part of th
 **Coverage of the register:** all 53 bugs have an executable test (QA-26 as a unit test of the error classifier, added with its fix in Phase 3). 70 regression tests in total.
 
 **Found and fixed outside the register (Phase 6):** the payment webhook inserted its idempotency row (whose foreign key takes a `KEY SHARE` lock on the payment) *before* locking the slot, inverting the slot → consultation → payment lock order. Against a cancellation or the expiry job (slot held, then payment `FOR UPDATE`) this deadlocked; Postgres logged about one deadlock per full test run, and retries usually hid it. The webhook now takes all three locks first. Regression: `payments.integration › a webhook takes the slot lock before touching the payment` (fails at ~650 ms lock wait on the old order, passes in < 300 ms). Deadlocks in three full runs after the fix: 0.
+
+**Register closed (Phase 7):** all 53 audited bugs are fixed. No `knownBug` remains, and `SHOW_KNOWN_BUGS=1 npx vitest run tests/regression` passes 70/70. QA-08 stays marked partial only because the real payment gateway checkout is the Phase 12 feature; its bug (no way to learn a payment's status) is fixed. Phases 8–13 are the audit-gap features.

@@ -8,7 +8,18 @@
 ## 1. Observability Architecture Overview
 
 The Amrutam Telemedicine Backend exposes a three-pillar observability framework:
-1. **Metrics**: Prometheus instrumentation via `/metrics` endpoint collecting standard runtime statistics and custom domain counters/histograms.
+1. **Metrics**: Prometheus instrumentation via the `/metrics` endpoint, collecting standard runtime statistics and custom domain counters and histograms. Scrapes must send `Authorization: Bearer $METRICS_TOKEN`; without a configured token, `/metrics` returns `404` in production. The `route` label is the route pattern (`/api/v1/doctors/:id`), or `UNMATCHED` for unknown URLs, so label cardinality is bounded by the route table. Example scrape config:
+
+   ```yaml
+   scrape_configs:
+     - job_name: amrutam-backend
+       metrics_path: /metrics
+       authorization:
+         type: Bearer
+         credentials_file: /etc/prometheus/amrutam-metrics-token
+       static_configs:
+         - targets: ["amrutam-backend:3000"]
+   ```
 2. **Logs**: Structured JSON logging powered by Pino with automatic sensitive field redaction (`[REDACTED]`) and distributed correlation tracing (`X-Correlation-Id`).
 3. **Probes**: Kubernetes-native liveness (`/healthz`) and readiness (`/readyz`) probes verifying upstream database and Redis cluster connectivity.
 

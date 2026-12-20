@@ -126,7 +126,7 @@ cp .env.example .env
 # Apply database migrations
 npm run db:migrate:deploy
 
-# Seed verified doctors, patients, and availability slots
+# Seed verified doctors, patients, and availability slots (safe to re-run: nothing is duplicated)
 npm run db:seed
 ```
 
@@ -137,8 +137,8 @@ npm run dev
 
 The application will start with the following endpoints:
 - **API Base URL**: `http://localhost:3000/api/v1`
-- **Interactive Swagger UI**: `http://localhost:3000/docs`
-- **OpenAPI 3.1 JSON Specification**: `http://localhost:3000/docs/json`
+- **Interactive Swagger UI**: `http://localhost:3000/docs` (off in production unless `ENABLE_API_DOCS=true`)
+- **OpenAPI 3.0 JSON Specification**: `http://localhost:3000/docs/json`, also committed as [docs/api/openapi.json](docs/api/openapi.json). Regenerate it with `npm run openapi:generate`; CI fails (`npm run openapi:check`) when it is out of date.
 - **Prometheus Metrics**: `http://localhost:3000/metrics`
 - **Liveness Probe**: `http://localhost:3000/healthz`
 - **Readiness Probe**: `http://localhost:3000/readyz`
@@ -169,6 +169,8 @@ The application will start with the following endpoints:
 | `MFA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key for TOTP secrets | `fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210` (must differ from `DATA_ENCRYPTION_KEY`) |
 | `PAYMENT_WEBHOOK_SECRET` | HMAC secret for payment webhooks (`x-amrutam-signature: t=<unix>,v1=<hex>` over `t.` + raw body) | Min 32 characters |
 | `PAYMENT_WEBHOOK_TOLERANCE_SEC` | Maximum age (either direction) of a webhook timestamp | `300` |
+| `METRICS_TOKEN` | Bearer token Prometheus sends to `/metrics` (min 32 chars, distinct from other secrets). Unset: open in development, disabled in production | none |
+| `ENABLE_API_DOCS` | Serve Swagger UI and `/docs/json` | `true` outside production, `false` in production |
 | `PAYMENT_PROVIDER` | Payment adapter; only `mock` exists until the real gateway lands. With `mock` outside production, a sandbox endpoint can complete payments | `mock` |
 
 ---
@@ -297,7 +299,7 @@ TARGET SLA VERIFICATION:
 
 - **Liveness Probe**: `GET /healthz` (200 OK when HTTP server is responsive).
 - **Readiness Probe**: `GET /readyz` (Verifies PostgreSQL and Redis health; returns 503 if degraded).
-- **Prometheus Metrics**: `GET /metrics` (`amrutam_http_request_duration_seconds`, `amrutam_consultation_bookings_total`, `amrutam_prescriptions_issued_total`).
+- **Prometheus Metrics**: `GET /metrics` with `Authorization: Bearer $METRICS_TOKEN` (`amrutam_http_request_duration_seconds` labelled by route pattern, `amrutam_consultation_bookings_total`, `amrutam_prescriptions_issued_total`, `amrutam_payment_transactions_total`). With no token configured it is open in development and disabled (404) in production.
 
 See [docs/operations.md](docs/operations.md) for Prometheus queries and SRE incident runbooks.
 
@@ -306,7 +308,7 @@ See [docs/operations.md](docs/operations.md) for Prometheus queries and SRE inci
 ## 12. CI/CD Pipeline & GitHub Branch Protection
 
 Automated GitHub Actions workflow (`.github/workflows/ci.yml`) runs on all pull requests and pushes to `main`:
-1. **Strict Typecheck & Format**: Validates TypeScript compilation (`npm run typecheck`) and formatting (`prettier --check`).
+1. **Strict Typecheck & Format**: Validates TypeScript compilation (`npm run typecheck`), lint, formatting (`prettier --check`) and that the committed OpenAPI document matches the routes (`npm run openapi:check`).
 2. **Automated Tests & Coverage**: Spins up isolated PostgreSQL 16 and Redis 7 service containers, executes migrations, and enforces code coverage thresholds.
 3. **Container Build Verification**: Builds multi-stage production Docker image.
 
@@ -323,6 +325,6 @@ All assignment deliverables are fully implemented and documented:
 3. [Operations, Observability & Incident Runbooks](docs/operations.md)
 4. [CI/CD Pipeline & Branch Protection Specification](docs/ci-cd-branch-protection.md)
 5. [5-Minute Video Demonstration Plan & Script](docs/demo-script.md)
-6. [OpenAPI 3.1 JSON Specification](docs/api/openapi.json)
+6. [OpenAPI 3.0 JSON Specification](docs/api/openapi.json) (generated from the route schemas; shared DTOs are named components)
 7. [High-Load Benchmark Script](scripts/load-benchmark.ts)
 8. [Database Seed Script](prisma/seed.ts)
