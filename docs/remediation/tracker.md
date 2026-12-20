@@ -37,18 +37,18 @@ Status: `open`, `in progress`, `partial` (the regression test passes; part of th
 | 28 | 1 | phase1-validation › QA-28 | fixed | Phase 1 PR |
 | 29 | 1 | phase1-validation › QA-29 | fixed | Phase 1 PR |
 | 30 | 1 | phase1-validation › QA-30 | fixed | Phase 1 PR |
-| 31 | 1, 6 | phase1-validation › QA-31 (dates); phase6-search-admin › QA-31b (timezone) | partial: dates fixed (Phase 1); timezone open (Phase 6) | Phase 1 PR |
-| 32 | 1, 5, 6 | phase1 › QA-32a; phase5 › QA-32b; phase6 › QA-32c, 32d | partial: 32a fixed (Phase 1), 32b fixed (Phase 5); 32c–d open (Phase 6) | Phase 1, Phase 5 PRs |
-| 33 | 6 | phase6-search-admin › QA-33 | open | |
-| 34 | 6 | phase6-search-admin › QA-34 | open | |
-| 35 | 6 | phase6-search-admin › QA-35 (also covers `PAYMENT_PROVIDER`) | open | |
+| 31 | 1, 6 | phase1-validation › QA-31 (dates); phase6-search-admin › QA-31b (timezone) | fixed: dates (Phase 1), timezone (Phase 6) | Phase 1, Phase 6 PRs |
+| 32 | 1, 5, 6 | phase1 › QA-32a; phase5 › QA-32b; phase6 › QA-32c, 32d | fixed: 32a (Phase 1), 32b (Phase 5), 32c–d (Phase 6) | Phase 1, Phase 5, Phase 6 PRs |
+| 33 | 6 | phase6-search-admin › QA-33 | fixed | Phase 6 PR |
+| 34 | 6 | phase6-search-admin › QA-34 | fixed | Phase 6 PR |
+| 35 | 6 | phase6-search-admin › QA-35 (also covers `PAYMENT_PROVIDER`) | fixed | Phase 6 PR |
 | 36 | 5 | phase5-phi › QA-36 | fixed | Phase 5 PR |
 | 37 | 5 | phase5-phi › QA-37 | fixed | Phase 5 PR |
 | 38 | 4 | phase4-payments › QA-38 | fixed | Phase 4 PR |
 | 39 | 5 | phase5-phi › QA-39 | fixed | Phase 5 PR |
 | 40 | 2 | phase2-auth › QA-40 | fixed | Phase 2 PR |
 | 41 | 4 | phase4-payments › QA-41 | fixed | Phase 4 PR |
-| 42 | 6 | phase6-search-admin › QA-42a, 42b | open | |
+| 42 | 6 | phase6-search-admin › QA-42a, 42b | fixed | Phase 6 PR |
 | 43 | 1 | phase1-validation › QA-43a, 43b | fixed | Phase 1 PR |
 | 44 | 7 | phase7-observability › QA-44 | open | |
 | 45 | 1 | phase1-validation › QA-45a, 45b, 45c | fixed | Phase 1 PR |
@@ -58,7 +58,9 @@ Status: `open`, `in progress`, `partial` (the regression test passes; part of th
 | 49 | 3 | phase3-booking › QA-49 | fixed | Phase 3 PR |
 | 50 | 3 | phase3-booking › QA-50 | fixed | Phase 3 PR |
 | 51 | 2 | phase2-auth › QA-51a, 51b | fixed | Phase 2 PR |
-| 52 | 6 | phase6-search-admin › QA-52 | open | |
-| 53 | 6 | phase6-search-admin › QA-53 | open | |
+| 52 | 6 | phase6-search-admin › QA-52 | fixed | Phase 6 PR |
+| 53 | 6 | phase6-search-admin › QA-53 | fixed | Phase 6 PR |
 
 **Coverage of the register:** all 53 bugs have an executable test (QA-26 as a unit test of the error classifier, added with its fix in Phase 3). 70 regression tests in total.
+
+**Found and fixed outside the register (Phase 6):** the payment webhook inserted its idempotency row (whose foreign key takes a `KEY SHARE` lock on the payment) *before* locking the slot, inverting the slot → consultation → payment lock order. Against a cancellation or the expiry job (slot held, then payment `FOR UPDATE`) this deadlocked; Postgres logged about one deadlock per full test run, and retries usually hid it. The webhook now takes all three locks first. Regression: `payments.integration › a webhook takes the slot lock before touching the payment` (fails at ~650 ms lock wait on the old order, passes in < 300 ms). Deadlocks in three full runs after the fix: 0.

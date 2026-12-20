@@ -286,6 +286,23 @@ Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
 | 52 | `totalRevenue` is always a string with 2 decimals (`"0.00"`) | Empty DB → `"0.00"` |
 | 53 | Every paginated `orderBy` adds `{ id: "asc" }` as a tie-breaker | 30 doctors with the same rating, paged at 10 → 30 unique ids, no repeats |
 
+**As built (2026-12-20)**
+- **Time zones (QA-31b, QA-32c):** `src/shared/utils/timezone.ts` does IANA arithmetic on `Intl` with no new dependency. `zonedTimeToUtc` resolves a local time that does not exist (spring-forward gap) by shifting it forward, and an ambiguous one (fall-back overlap) to the earlier instant. `zonedDayBounds` gives a day's `[start, end)`, so DST days are 23 or 25 hours long. The new `DEFAULT_TIMEZONE` (default `Asia/Kolkata`, validated at start-up) is the default for every `tz`/`timezone` parameter; an unknown zone is `400`.
+- **Bulk slots:** the body takes `timezone`. `startHour` and `endHour` are wall-clock hours in it, and windows are stepped in real (UTC) time, so a window across a DST change keeps its true length and nothing is duplicated. The zone is recorded in the audit metadata.
+- **Search:** `availableDate` is a calendar day in `tz`, and its window starts no earlier than now (a day already over returns an empty page without querying). Specialty and the specialty part of `query` match case-insensitively through `specialtiesNormalized`, which is GIN-indexed. **Deviation:** a `BEFORE INSERT OR UPDATE` trigger (`doctors_normalize_specialties`) maintains the column instead of the repository, so the seed, raw SQL and future writers cannot forget it; the migration backfills existing rows, and the app never writes the column.
+- **Search cache (QA-34):** keys are `search:v{n}:sha256(canonical query)`, and `n` lives in `search:version`. Doctor create, verify and any profile change that changes a field, slot create, bulk and cancel, booking, a cancellation that frees a slot, and the expiry job (when it expired something) each `INCR` it after the change commits. If Redis is down, search reads and writes the database directly and logs a warning; a failed `INCR` is logged, and stale entries then age out by TTL. The TTL is `CACHE_DEFAULT_TTL_SEC`, at most 60 s when `availableDate` is given. This replaces the Phase 5 `search:doctors:dto1:` keys.
+- **Availability list (QA-33):** `GET /availability` needs `doctorId` or both `startDate` and `endDate` (a date or a date-time; a date-only end includes that whole day in `tz`). Without a `doctorId` the range may be at most 31 days. `startDate` defaults to now and `status` to `AVAILABLE`. Paging: `limit` defaults to 100, maximum 500, ordered by `startTime` then `id`. The reply is `data: Slot[]` plus `meta`. A start after the end is `400`: in the schema for two bounds of the same kind, and in the service once a date is resolved in `tz`.
+- **Configuration (QA-35):** `REDIS_KEY_PREFIX` is the ioredis `keyPrefix` (the MFA and auth-state stores dropped their manual prefix; verified in Redis that every search key sits under it). `DATABASE_POOL_MAX` (1–500, default 50) is set as Prisma's `connection_limit` in the datasource URL, replacing any value already in the URL. `DATABASE_POOL_MIN` is removed (Prisma has no minimum pool size). The test pool is 15, so parallel workers stay under Postgres's 100 connections.
+- **Admin (QA-42, QA-52):**
+  - `GET /admin/doctors?verified=&q=&page=&limit=` serves the verification queue (oldest first). `q` matches licence, email, first or last name, case-insensitively, and `verified` must be `true` or `false`.
+  - `GET /admin/bookings?status=&doctorId=&patientId=&from=&to=` filters on `scheduledStartTime` and lists newest first. It shows both parties and never any notes.
+  - Audit logs gain `outcome`, `from` and `to` filters; `from` after `to` is `400` everywhere.
+  - Both new lists take at most 100 per page.
+  - Dashboard `recentBookings` include the doctor, and `totalRevenue` is computed as a 2-dp string (`"0.00"` when nothing has been paid).
+- **Stable paging (QA-53):** every paginated `orderBy` ends with `id`: search, the availability list, my-bookings, admin doctors, admin bookings, audit logs and recent bookings.
+- **Found on the way (Phase 4 area):** the payment webhook inserted its idempotency row before taking the slot lock. That row's foreign key takes `KEY SHARE` on the payment, which deadlocked against a cancellation or the expiry job (slot held, then payment `FOR UPDATE`). The webhook now locks slot → consultation → payment first. Deadlocks went from about one per test run to 0 in three runs, and a regression test reproduces the window.
+- **Every admin route needs MFA:** the admin-MFA test now enumerates the `/admin` routes from the route table instead of a fixed list.
+
 ---
 
 ### Phase 7: Observability, docs and tooling
@@ -428,7 +445,12 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | Start-up fails if any two of the JWT, MFA, data, signing and webhook secrets are equal (`MFA_ENCRYPTION_KEY` must now differ from `DATA_ENCRYPTION_KEY`) | 5 |
 | Every route has a response schema: undeclared fields are dropped and timestamps are ISO strings | 5 |
 | `GET /availability` needs `doctorId` or a date range, and is paginated | 6 |
-| `totalRevenue` is always a string | 6 |
+| `GET /availability` replies `data: Slot[]` with `meta` (was `data.slots`); without a `doctorId` the range is at most 31 days; a date-only `endDate` includes that whole day; `tz` selects the zone | 6 |
+| `totalRevenue` is always a 2-dp string (`"0.00"` when empty) | 6 |
+| Bulk slot hours are local to `timezone` (default `DEFAULT_TIMEZONE`, `Asia/Kolkata`), not UTC; search `availableDate` is a day in `tz` (same default) and ignores slots already started | 6 |
+| Specialty search is case-insensitive and exact on the whole specialty | 6 |
+| New `GET /admin/doctors` and `GET /admin/bookings`; audit logs accept `outcome`, `from` and `to`; dashboard `recentBookings` include the doctor | 6 |
+| Env: `DATABASE_POOL_MIN` removed; `DATABASE_POOL_MAX` now sets the pool (do not put `connection_limit` in `DATABASE_URL`); new `DEFAULT_TIMEZONE`; every Redis key is under `REDIS_KEY_PREFIX` | 6 |
 
 ---
 

@@ -152,7 +152,11 @@ The application will start with the following endpoints:
 | `NODE_ENV` | Application environment | `development` / `production` / `test` |
 | `PORT` | HTTP server port | `3000` |
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://amrutam_user:amrutam_secure_pass@localhost:5434/amrutam_telemedicine?schema=public` |
+| `DATABASE_POOL_MAX` | Prisma connection pool size, set as `connection_limit` on `DATABASE_URL` (don't put it in the URL yourself) | `50` (1–500) |
 | `REDIS_URL` | Redis connection URL | `redis://localhost:6380` |
+| `REDIS_KEY_PREFIX` | Prefix for every Redis key (ioredis `keyPrefix`) | `amrutam:` |
+| `CACHE_DEFAULT_TTL_SEC` | Search-result cache TTL (at most 60 s for availability-day searches) | `300` |
+| `DEFAULT_TIMEZONE` | IANA zone for local dates and hours when a request names none (`tz`, bulk `timezone`) | `Asia/Kolkata` |
 | `JWT_ACCESS_SECRET` | 256-bit secret for signing access tokens | Min 32 characters |
 | `JWT_MFA_SECRET` | Secret for signing 5-minute MFA challenge tickets; must differ from `JWT_ACCESS_SECRET` | Min 32 characters |
 | `JWT_ACCESS_EXPIRY` / `JWT_REFRESH_EXPIRY` | Access token and refresh token lifetimes (refresh tokens are opaque and stored hashed) | `15m` / `7d` |
@@ -201,13 +205,13 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 | :--- | :--- | :--- |
 | `/api/v1/auth` | Register (patient or doctor), login, refresh (rotating), logout, logout-all, MFA setup → verify (returns recovery codes), MFA login, recovery login, MFA disable. | Lockout after 5 failed attempts (password or MFA); RFC 6238 TOTP; 10 single-use hashed recovery codes; single-use MFA tickets; refresh-token reuse detection; admins must use MFA. |
 | `/api/v1/doctors` | Profile creation, update (audited with the changed fields), public lookup (verified doctors only), admin verification (`PATCH /:id/verify`). | RBAC (`DOCTOR`, `ADMIN`); the public view carries no contact or personal fields. |
-| `/api/v1/availability` | Single slot creation, bulk slot generator (re-opens cancelled slots), slot cancellation; the public list shows verified doctors only. | Per-doctor advisory lock makes the overlap check and insert atomic; a booked or held slot cannot be withdrawn. |
+| `/api/v1/availability` | Single slot creation, bulk slot generator in the doctor's `timezone` (re-opens cancelled slots), slot cancellation; the public list needs `doctorId` or a date range (≤ 31 days unscoped), is paginated (max 500) and shows verified doctors only. | Per-doctor advisory lock makes the overlap check and insert atomic; a booked or held slot cannot be withdrawn. |
 | `/api/v1/bookings` | Booking (verified doctors only), patient and doctor booking history, cancellation and rebooking; unpaid bookings expire after `PAYMENT_HOLD_MINUTES`. | **Slot row lock (`SELECT ... FOR UPDATE`) plus a unique active-booking index**; retries on serialization errors; per-user `Idempotency-Key` reserved before the request runs and replayed after. |
 | `/api/v1/consultations`| Lifecycle transitions (`SCHEDULED` -> `IN_PROGRESS` -> `COMPLETED`, `NO_SHOW`, `CANCELLED` with a reason); clinical notes (`PATCH /:id/notes`, assigned doctor, `IN_PROGRESS` or within 24 h of completion). | Every read audited (`CONSULTATION_VIEWED`, refusals too); notes encrypted at rest; One state machine; only the payment (or an audited admin override) confirms a booking; concurrent changes get `409`. |
 | `/api/v1/prescriptions`| Prescription issuance, consultation prescription retrieval (with `signatureValid`). | **AES-256-GCM encrypted PHI**; HMAC signature v2 under a dedicated key, verified on every read; tampered data is `409 PRESCRIPTION_INTEGRITY_FAILURE`; reads audited; BOLA access control. |
 | `/api/v1/payments` | Payment initiation (patient), status polling (`/consultation/:consultationId`), webhook (`/payments/webhook`), non-production sandbox (`/sandbox/:paymentId/complete`). | **HMAC-SHA256 over the raw body with a timestamp (replay window)**; event dedup by `eventId`; payment state machine; exact amount and currency check; a late payment on a cancelled booking becomes a refund. |
-| `/api/v1/search` | Search verified doctors by specialty, rating, fee range, and available date. | Redis caching with 60s TTL; bounded query pagination. |
-| `/api/v1/admin` | Platform KPI analytics, paginated compliance audit log queries, any doctor by id (`/doctors/:id`). | Strict `ADMIN` role requirement; zero plaintext PHI in audit logs. |
+| `/api/v1/search` | Search verified doctors by specialty (case-insensitive), rating, fee range, and available date (a day in `tz`, from now on). | Versioned Redis cache, invalidated by every doctor and slot change; works without Redis; stable paging. |
+| `/api/v1/admin` | Platform KPI analytics, audit logs (filters: action, resource, actor, outcome, `from`/`to`), doctor list and verification queue (`/doctors?verified=&q=`), any doctor by id (`/doctors/:id`), all bookings (`/bookings?status=&doctorId=&patientId=&from=&to=`). | Strict `ADMIN` role and an MFA-verified session; no notes in booking lists; zero plaintext PHI in audit logs. |
 
 ---
 
