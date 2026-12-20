@@ -317,6 +317,14 @@ export class PaymentsService {
     const result = await withTransactionRetry(
       () =>
         prisma.$transaction(async (tx) => {
+          // Lock order slot → consultation → payment, as everywhere else.
+          // The event row is inserted only after: its foreign key takes a
+          // KEY SHARE lock on the payment, and taking that before the slot
+          // deadlocks against a cancellation or the expiry job, which hold
+          // the slot and then lock the payment FOR UPDATE.
+          await consultationLifecycle.lockSlot(tx, target.consultation.slotId);
+          await tx.$queryRaw`SELECT id FROM consultations WHERE id = ${target.consultationId}::uuid FOR UPDATE`;
+          await tx.$queryRaw`SELECT id FROM payments WHERE id = ${target.id}::uuid FOR UPDATE`;
           if (
             !(await this.insertEvent(
               tx,
@@ -331,9 +339,6 @@ export class PaymentsService {
               before: null,
             };
           }
-          await consultationLifecycle.lockSlot(tx, target.consultation.slotId);
-          await tx.$queryRaw`SELECT id FROM consultations WHERE id = ${target.consultationId}::uuid FOR UPDATE`;
-          await tx.$queryRaw`SELECT id FROM payments WHERE id = ${target.id}::uuid FOR UPDATE`;
           const payment = await tx.payment.findUniqueOrThrow({
             where: { id: target.id },
             include: { consultation: { select: { status: true } } },

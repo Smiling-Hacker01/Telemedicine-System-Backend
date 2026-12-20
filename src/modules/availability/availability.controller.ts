@@ -55,11 +55,12 @@ export class AvailabilityController {
     request: FastifyRequest<{ Querystring: QuerySlotsInput }>,
     reply: FastifyReply,
   ) => {
-    const slots = await this.service.getSlots(request.query);
+    const result = await this.service.getSlots(request.query);
 
     return reply.status(200).send({
       success: true,
-      data: { slots, count: slots.length },
+      data: result.items,
+      meta: result.meta,
       correlationId: request.correlationId,
     });
   };

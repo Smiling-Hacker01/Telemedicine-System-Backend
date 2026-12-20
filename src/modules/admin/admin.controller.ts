@@ -1,7 +1,12 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { adminService, AdminService } from "./admin.service.js";
-import type { AuditQueryInput } from "./admin.schemas.js";
+import type {
+  AdminBookingsQueryInput,
+  AdminDoctorsQueryInput,
+  AuditQueryInput,
+} from "./admin.schemas.js";
 import { toConsultationDto } from "../consultations/consultations.dto.js";
+import { toAdminDoctor } from "../doctors/doctors.dto.js";
 
 export class AdminController {
   constructor(private service: AdminService = adminService) {}
@@ -30,6 +35,34 @@ export class AdminController {
     return reply.status(200).send({
       success: true,
       data: result.logs,
+      meta: result.meta,
+      correlationId: request.correlationId,
+    });
+  };
+
+  listDoctors = async (
+    request: FastifyRequest<{ Querystring: AdminDoctorsQueryInput }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await this.service.listDoctors(request.query);
+    return reply.status(200).send({
+      success: true,
+      data: result.doctors.map(toAdminDoctor),
+      meta: result.meta,
+      correlationId: request.correlationId,
+    });
+  };
+
+  listBookings = async (
+    request: FastifyRequest<{ Querystring: AdminBookingsQueryInput }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await this.service.listBookings(request.query);
+    return reply.status(200).send({
+      success: true,
+      data: result.bookings.map((c) =>
+        toConsultationDto(c, { includeNotes: false }),
+      ),
       meta: result.meta,
       correlationId: request.correlationId,
     });

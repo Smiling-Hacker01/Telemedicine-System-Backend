@@ -9,8 +9,16 @@ import {
 } from "../../shared/middleware/auth.middleware.js";
 import { idParams } from "../../shared/validation/schemas.js";
 import { paginated, success } from "../../shared/http/response-schemas.js";
-import { auditQuerySchema } from "./admin.schemas.js";
-import { auditLogSchema, dashboardSchema } from "./admin.dto.js";
+import {
+  adminBookingsQuerySchema,
+  adminDoctorsQuerySchema,
+  auditQuerySchema,
+} from "./admin.schemas.js";
+import {
+  adminBookingSchema,
+  auditLogSchema,
+  dashboardSchema,
+} from "./admin.dto.js";
 import { doctorsController } from "../doctors/doctors.controller.js";
 import { adminDoctorSchema } from "../doctors/doctors.dto.js";
 
@@ -38,6 +46,32 @@ export async function adminRoutes(fastify: FastifyInstance) {
       },
     },
     adminController.getAuditLogs,
+  );
+
+  // The verification queue and doctor directory (QA-42).
+  app.get(
+    "/doctors",
+    {
+      schema: {
+        tags,
+        querystring: adminDoctorsQuerySchema,
+        response: { 200: paginated(adminDoctorSchema) },
+      },
+    },
+    adminController.listDoctors,
+  );
+
+  // Every booking, filterable, without notes (QA-42).
+  app.get(
+    "/bookings",
+    {
+      schema: {
+        tags,
+        querystring: adminBookingsQuerySchema,
+        response: { 200: paginated(adminBookingSchema) },
+      },
+    },
+    adminController.listBookings,
   );
 
   // Any doctor, verified or not, with the account email (QA-14).

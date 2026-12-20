@@ -83,19 +83,25 @@ export class AvailabilityRepository {
     startDate?: Date;
     endDate?: Date;
     status?: SlotStatus;
-  }): Promise<AvailabilitySlot[]> {
-    return prisma.availabilitySlot.findMany({
-      where: {
-        doctorId: filters.doctorId,
-        status: filters.status,
-        doctor: { isVerified: true },
-        startTime: {
-          gte: filters.startDate,
-          lte: filters.endDate,
-        },
-      },
-      orderBy: [{ startTime: "asc" }, { id: "asc" }],
-    });
+    skip: number;
+    take: number;
+  }): Promise<{ items: AvailabilitySlot[]; total: number }> {
+    const where: Prisma.AvailabilitySlotWhereInput = {
+      doctorId: filters.doctorId,
+      status: filters.status,
+      doctor: { isVerified: true },
+      startTime: { gte: filters.startDate, lte: filters.endDate },
+    };
+    const [items, total] = await Promise.all([
+      prisma.availabilitySlot.findMany({
+        where,
+        orderBy: [{ startTime: "asc" }, { id: "asc" }],
+        skip: filters.skip,
+        take: filters.take,
+      }),
+      prisma.availabilitySlot.count({ where }),
+    ]);
+    return { items, total };
   }
 
   async lockById(

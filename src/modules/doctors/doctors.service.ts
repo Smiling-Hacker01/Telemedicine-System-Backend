@@ -5,6 +5,7 @@ import {
   type DoctorRecord,
 } from "./doctors.repository.js";
 import { auditService } from "../../shared/security/audit.service.js";
+import { invalidateSearchCache } from "../search/search-cache.js";
 import { ConflictError, NotFoundError } from "../../shared/errors/app-error.js";
 import type { RequestMeta } from "../../shared/http/request-meta.js";
 import {
@@ -77,6 +78,7 @@ export class DoctorsService {
       ...meta,
       metadata: { licenseNumber: input.licenseNumber },
     });
+    await invalidateSearchCache("doctor created");
 
     return doctor;
   }
@@ -134,6 +136,9 @@ export class DoctorsService {
       ...meta,
       metadata: { changedFields },
     });
+    if (changedFields.length > 0) {
+      await invalidateSearchCache("doctor profile updated");
+    }
 
     return updated;
   }
@@ -163,6 +168,7 @@ export class DoctorsService {
       ...meta,
       metadata: { previouslyVerified: doctor.isVerified },
     });
+    await invalidateSearchCache("doctor verification changed");
 
     return updated;
   }

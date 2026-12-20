@@ -7,6 +7,7 @@ import {
   UserRole,
   type Consultation,
 } from "@prisma/client";
+import { invalidateSearchCache } from "../search/search-cache.js";
 import type { RequestMeta } from "../../shared/http/request-meta.js";
 import { prisma } from "../../config/database.js";
 import { env } from "../../config/environment.js";
@@ -231,6 +232,7 @@ export class ConsultationLifecycleService {
     );
 
     await this.auditCancellation(outcome, actor, reason, meta);
+    if (outcome.slotFreed) await invalidateSearchCache("slot freed");
     return outcome.consultation;
   }
 

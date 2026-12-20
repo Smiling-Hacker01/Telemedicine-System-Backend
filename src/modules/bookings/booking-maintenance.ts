@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { invalidateSearchCache } from "../search/search-cache.js";
 import { prisma } from "../../config/database.js";
 import { env } from "../../config/environment.js";
 import { logger } from "../../config/logger.js";
@@ -81,6 +82,7 @@ export async function expireUnpaidBookings(
       EXPIRY_REASON,
     );
   }
+  if (expired > 0) await invalidateSearchCache("unpaid bookings expired");
   return { expired, skipped };
 }
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import dotenv from "dotenv";
+import { isValidTimeZone } from "../shared/utils/timezone.js";
 import path from "path";
 
 // Load corresponding .env file based on NODE_ENV
@@ -35,13 +36,27 @@ const environmentSchema = z.object({
 
   // Database
   DATABASE_URL: z.string().url(),
-  DATABASE_POOL_MIN: z.coerce.number().default(2),
-  DATABASE_POOL_MAX: z.coerce.number().default(50),
+  // Prisma's pool size (`connection_limit`). Prisma has no minimum pool
+  // setting, so there is no DATABASE_POOL_MIN.
+  DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(500).default(50),
 
   // Redis
   REDIS_URL: z.string().url(),
-  REDIS_KEY_PREFIX: z.string().default("amrutam:"),
-  CACHE_DEFAULT_TTL_SEC: z.coerce.number().default(300),
+  // Prepended to every Redis key by the client (ioredis keyPrefix).
+  REDIS_KEY_PREFIX: z.string().max(64).default("amrutam:"),
+  // TTL of cached read models (search results).
+  CACHE_DEFAULT_TTL_SEC: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(86_400)
+    .default(300),
+
+  // Interprets local dates and hours when a request gives no time zone.
+  DEFAULT_TIMEZONE: z
+    .string()
+    .default("Asia/Kolkata")
+    .refine(isValidTimeZone, "DEFAULT_TIMEZONE must be an IANA time zone"),
 
   // Authentication & Security
   JWT_ACCESS_SECRET: z

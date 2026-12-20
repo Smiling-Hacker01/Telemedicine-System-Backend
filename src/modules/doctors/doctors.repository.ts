@@ -2,7 +2,7 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/database.js";
 
 /** The user fields any doctor view may need; the DTOs decide what goes out. */
-const withUser = {
+export const doctorWithUserInclude = {
   user: {
     select: {
       email: true,
@@ -12,7 +12,7 @@ const withUser = {
 } satisfies Prisma.DoctorInclude;
 
 export type DoctorRecord = Prisma.DoctorGetPayload<{
-  include: typeof withUser;
+  include: typeof doctorWithUserInclude;
 }>;
 
 export type DoctorProfileChanges = Partial<{
@@ -25,11 +25,17 @@ export type DoctorProfileChanges = Partial<{
 
 export class DoctorsRepository {
   async findByUserId(userId: string): Promise<DoctorRecord | null> {
-    return prisma.doctor.findUnique({ where: { userId }, include: withUser });
+    return prisma.doctor.findUnique({
+      where: { userId },
+      include: doctorWithUserInclude,
+    });
   }
 
   async findById(id: string): Promise<DoctorRecord | null> {
-    return prisma.doctor.findUnique({ where: { id }, include: withUser });
+    return prisma.doctor.findUnique({
+      where: { id },
+      include: doctorWithUserInclude,
+    });
   }
 
   async findByLicense(licenseNumber: string) {
@@ -58,7 +64,7 @@ export class DoctorsRepository {
         consultationFee: new Prisma.Decimal(data.consultationFee),
         bio: data.bio,
       },
-      include: withUser,
+      include: doctorWithUserInclude,
     });
   }
 
@@ -78,7 +84,7 @@ export class DoctorsRepository {
         bio: data.bio,
         isVerified: data.isVerified,
       },
-      include: withUser,
+      include: doctorWithUserInclude,
     });
   }
 }

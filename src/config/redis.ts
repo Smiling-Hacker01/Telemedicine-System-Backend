@@ -7,6 +7,8 @@ let redisInstance: Redis | null = null;
 export function getRedisClient(): Redis {
   if (!redisInstance) {
     redisInstance = new Redis(env.REDIS_URL, {
+      // Every key this service writes is namespaced (QA-35).
+      keyPrefix: env.REDIS_KEY_PREFIX,
       maxRetriesPerRequest: 3,
       enableReadyCheck: true,
       retryStrategy(times) {

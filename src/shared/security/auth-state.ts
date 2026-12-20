@@ -25,7 +25,7 @@ export const authStateLoader = {
   },
 };
 
-const key = (userId: string) => `${env.REDIS_KEY_PREFIX}auth:state:${userId}`;
+const key = (userId: string) => `auth:state:${userId}`;
 
 export async function getAuthState(userId: string): Promise<AuthState | null> {
   const ttl = env.AUTH_STATE_CACHE_TTL_SEC;

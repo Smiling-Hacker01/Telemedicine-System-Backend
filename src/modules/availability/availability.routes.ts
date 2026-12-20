@@ -8,7 +8,7 @@ import {
 } from "../../shared/middleware/auth.middleware.js";
 import { z } from "zod";
 import { idParams } from "../../shared/validation/schemas.js";
-import { success } from "../../shared/http/response-schemas.js";
+import { paginated, success } from "../../shared/http/response-schemas.js";
 import { slotSchema } from "./availability.dto.js";
 import {
   bulkCreateSlotsSchema,
@@ -22,9 +22,7 @@ const tags = ["Availability"];
 const doctorOnly = [authenticateToken, requireRoles([UserRole.DOCTOR])];
 
 const slotResponse = success(z.object({ slot: slotSchema }));
-const slotListResponse = success(
-  z.object({ slots: z.array(slotSchema), count: z.number().int() }),
-);
+const slotListResponse = paginated(slotSchema);
 const bulkResponse = success(
   z.object({
     created: z.number().int(),

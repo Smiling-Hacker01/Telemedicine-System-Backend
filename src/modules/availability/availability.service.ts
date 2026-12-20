@@ -18,7 +18,10 @@ import {
   DoctorsRepository,
 } from "../doctors/doctors.repository.js";
 import { auditService } from "../../shared/security/audit.service.js";
+import { invalidateSearchCache } from "../search/search-cache.js";
 import type { RequestMeta } from "../../shared/http/request-meta.js";
+import { zonedDayBounds, zonedTimeToUtc } from "../../shared/utils/timezone.js";
+import { isDateOnly } from "../../shared/validation/schemas.js";
 import {
   ValidationError,
   ConflictError,
@@ -29,6 +32,7 @@ import {
 import {
   CreateSlotInput,
   BulkCreateSlotsInput,
+  MAX_UNSCOPED_RANGE_DAYS,
   QuerySlotsInput,
 } from "./availability.schemas.js";
 
@@ -108,29 +112,40 @@ export class AvailabilityService {
       },
     });
 
+    await invalidateSearchCache("slot created");
     return placement.slot;
   }
 
-  /** The future windows a bulk request describes, in order. */
+  /**
+   * The future windows a bulk request describes, in order. The working hours
+   * are wall-clock times in `input.timezone` (QA-31): the window starts at
+   * the local start hour and ends at the local end hour, and slots are laid
+   * out in real elapsed time between those instants. On a DST change day the
+   * working day is an hour longer or shorter, but no slot is duplicated,
+   * skipped or overlapping.
+   */
   static bulkWindows(
     input: BulkCreateSlotsInput,
     now = new Date(),
   ): SlotWindow[] {
     const windows: SlotWindow[] = [];
-    const baseDate = new Date(`${input.date}T00:00:00.000Z`);
-    const endMinutes = input.endHour * 60;
-    for (
-      let m = input.startHour * 60;
-      m + input.slotDurationMinutes <= endMinutes;
-      m += input.slotDurationMinutes + input.bufferMinutes
-    ) {
-      const startTime = new Date(baseDate.getTime() + m * 60_000);
-      if (startTime <= now) continue;
+    const dayStart = zonedTimeToUtc(
+      input.date,
+      input.startHour * 60,
+      input.timezone,
+    ).getTime();
+    const dayEnd = zonedTimeToUtc(
+      input.date,
+      input.endHour * 60,
+      input.timezone,
+    ).getTime();
+    const duration = input.slotDurationMinutes * 60_000;
+    const step = duration + input.bufferMinutes * 60_000;
+    for (let t = dayStart; t + duration <= dayEnd; t += step) {
+      if (t <= now.getTime()) continue;
       windows.push({
-        startTime,
-        endTime: new Date(
-          startTime.getTime() + input.slotDurationMinutes * 60_000,
-        ),
+        startTime: new Date(t),
+        endTime: new Date(t + duration),
       });
     }
     return windows;
@@ -190,22 +205,64 @@ export class AvailabilityService {
       metadata: {
         doctorId,
         date: input.date,
+        timezone: input.timezone,
         created: result.created,
         reactivated: result.reactivated,
         skipped: result.skipped,
       },
     });
 
+    await invalidateSearchCache("slots created");
     return result;
   }
 
-  async getSlots(filters: QuerySlotsInput) {
-    return this.repo.findSlots({
-      doctorId: filters.doctorId,
-      startDate: filters.startDate ? new Date(filters.startDate) : undefined,
-      endDate: filters.endDate ? new Date(filters.endDate) : undefined,
-      status: filters.status,
+  /**
+   * Lists slots of verified doctors (QA-33). Dates are read in `q.tz`; a
+   * missing start means "from now". Without a doctorId the range is bounded
+   * to MAX_UNSCOPED_RANGE_DAYS.
+   */
+  async getSlots(q: QuerySlotsInput, now: Date = new Date()) {
+    const from = q.startDate
+      ? isDateOnly(q.startDate)
+        ? zonedDayBounds(q.startDate, q.tz).start
+        : new Date(q.startDate)
+      : now;
+    const to = q.endDate
+      ? isDateOnly(q.endDate)
+        ? new Date(zonedDayBounds(q.endDate, q.tz).end.getTime() - 1)
+        : new Date(q.endDate)
+      : undefined;
+
+    if (to && from > to) {
+      throw new ValidationError("startDate must not be after endDate");
+    }
+    if (
+      !q.doctorId &&
+      to &&
+      to.getTime() - from.getTime() > MAX_UNSCOPED_RANGE_DAYS * 86_400_000
+    ) {
+      throw new ValidationError(
+        `Without a doctorId the date range may span at most ${MAX_UNSCOPED_RANGE_DAYS} days`,
+      );
+    }
+
+    const { items, total } = await this.repo.findSlots({
+      doctorId: q.doctorId,
+      startDate: from,
+      endDate: to,
+      status: q.status,
+      skip: (q.page - 1) * q.limit,
+      take: q.limit,
     });
+    return {
+      items,
+      meta: {
+        page: q.page,
+        limit: q.limit,
+        total,
+        totalPages: Math.ceil(total / q.limit),
+      },
+    };
   }
 
   /**
@@ -246,6 +303,7 @@ export class AvailabilityService {
     );
 
     if (changed) {
+      await invalidateSearchCache("slot cancelled");
       await auditService.record({
         actorId: userId,
         actorRole: "DOCTOR",

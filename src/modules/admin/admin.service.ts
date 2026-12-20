@@ -1,6 +1,38 @@
-import { ConsultationStatus, PaymentStatus, UserRole } from "@prisma/client";
+import {
+  ConsultationStatus,
+  PaymentStatus,
+  Prisma,
+  UserRole,
+} from "@prisma/client";
 import { prisma } from "../../config/database.js";
 import { consultationViewInclude } from "../consultations/consultations.dto.js";
+import { doctorWithUserInclude } from "../doctors/doctors.repository.js";
+import type {
+  AdminBookingsQueryInput,
+  AdminDoctorsQueryInput,
+  AuditQueryInput,
+} from "./admin.schemas.js";
+
+function pageMeta(page: number, limit: number, total: number) {
+  return { page, limit, total, totalPages: Math.ceil(total / limit) };
+}
+
+function timeRange(from?: string, to?: string) {
+  if (!from && !to) return undefined;
+  return {
+    ...(from ? { gte: new Date(from) } : {}),
+    ...(to ? { lte: new Date(to) } : {}),
+  };
+}
+
+/** What the admin booking list shows: both parties, never the notes. */
+const adminBookingInclude = {
+  doctor: consultationViewInclude.doctor,
+  patient: consultationViewInclude.patient,
+  slot: true,
+  payment: true,
+  prescription: consultationViewInclude.prescription,
+} satisfies Prisma.ConsultationInclude;
 
 export class AdminService {
   /**
@@ -40,13 +72,8 @@ export class AdminService {
       // 6. Recent bookings
       prisma.consultation.findMany({
         take: 10,
-        orderBy: { createdAt: "desc" },
-        include: {
-          patient: consultationViewInclude.patient,
-          slot: true,
-          payment: true,
-          prescription: consultationViewInclude.prescription,
-        },
+        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+        include: adminBookingInclude,
       }),
     ]);
 
@@ -79,7 +106,10 @@ export class AdminService {
         verifiedDoctors,
         totalConsultations,
         completionRate,
-        totalRevenue: totalRevenueResult._sum.amount || 0,
+        // Always a 2-dp string, "0.00" when nothing has been paid (QA-52).
+        totalRevenue: (
+          totalRevenueResult._sum.amount ?? new Prisma.Decimal(0)
+        ).toFixed(2),
         totalSuccessfulTransactions: totalRevenueResult._count._all,
       },
       consultationBreakdown: statusCounts,
@@ -90,18 +120,13 @@ export class AdminService {
   /**
    * Queries paginated audit logs for compliance reviews
    */
-  async getAuditLogs(filters: {
-    page?: number;
-    limit?: number;
-    action?: string;
-    resourceType?: string;
-    actorId?: string;
-  }) {
-    const page = filters.page || 1;
-    const limit = Math.min(filters.limit || 50, 100); // Max 100 per page to bound memory
+  async getAuditLogs(filters: AuditQueryInput) {
+    const { page, limit } = filters;
     const skip = (page - 1) * limit;
 
-    const where = {
+    const where: Prisma.AuditLogWhereInput = {
+      outcome: filters.outcome,
+      timestamp: timeRange(filters.from, filters.to),
       action: filters.action
         ? { contains: filters.action, mode: "insensitive" as const }
         : undefined,
@@ -114,7 +139,7 @@ export class AdminService {
         where,
         skip,
         take: limit,
-        orderBy: { timestamp: "desc" },
+        orderBy: [{ timestamp: "desc" }, { id: "asc" }],
         include: {
           user: {
             select: {
@@ -133,15 +158,62 @@ export class AdminService {
       prisma.auditLog.count({ where }),
     ]);
 
-    return {
-      logs,
-      meta: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
-      },
+    return { logs, meta: pageMeta(page, limit, total) };
+  }
+
+  /**
+   * Every doctor, verified or not: the verification queue (`verified=false`)
+   * and the directory. Oldest first, so the queue is worked in order (QA-42).
+   */
+  async listDoctors(filters: AdminDoctorsQueryInput) {
+    const { page, limit, q } = filters;
+    const contains = q ? { contains: q, mode: "insensitive" as const } : null;
+    const where: Prisma.DoctorWhereInput = {
+      isVerified: filters.verified,
+      ...(contains
+        ? {
+            OR: [
+              { licenseNumber: contains },
+              { user: { email: contains } },
+              { user: { profile: { firstName: contains } } },
+              { user: { profile: { lastName: contains } } },
+            ],
+          }
+        : {}),
     };
+    const [doctors, total] = await Promise.all([
+      prisma.doctor.findMany({
+        where,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        include: doctorWithUserInclude,
+      }),
+      prisma.doctor.count({ where }),
+    ]);
+    return { doctors, meta: pageMeta(page, limit, total) };
+  }
+
+  /** Every booking, newest appointment first, for operations (QA-42). */
+  async listBookings(filters: AdminBookingsQueryInput) {
+    const { page, limit } = filters;
+    const where: Prisma.ConsultationWhereInput = {
+      status: filters.status,
+      doctorId: filters.doctorId,
+      patientId: filters.patientId,
+      scheduledStartTime: timeRange(filters.from, filters.to),
+    };
+    const [bookings, total] = await Promise.all([
+      prisma.consultation.findMany({
+        where,
+        skip: (page - 1) * limit,
+        take: limit,
+        orderBy: [{ scheduledStartTime: "desc" }, { id: "asc" }],
+        include: adminBookingInclude,
+      }),
+      prisma.consultation.count({ where }),
+    ]);
+    return { bookings, meta: pageMeta(page, limit, total) };
   }
 }
 

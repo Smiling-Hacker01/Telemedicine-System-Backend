@@ -18,6 +18,9 @@ export const dashboardSchema = z.object({
   recentBookings: z.array(consultationSummarySchema),
 });
 
+/** A booking in the admin list: both parties, no notes (QA-42). */
+export const adminBookingSchema = consultationSummarySchema;
+
 /**
  * Audit rows for compliance review. Administrators may see the actor's
  * account email and network details; metadata is already redacted at write.

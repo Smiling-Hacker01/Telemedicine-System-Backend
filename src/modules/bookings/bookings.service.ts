@@ -5,6 +5,7 @@ import {
   type BookedConsultation,
 } from "./bookings.repository.js";
 import { auditService } from "../../shared/security/audit.service.js";
+import { invalidateSearchCache } from "../search/search-cache.js";
 import { consultationBookingsCounter } from "../../infrastructure/observability/metrics.js";
 import {
   NotFoundError,
@@ -45,6 +46,7 @@ export class BookingsService {
     });
 
     consultationBookingsCounter.inc({ status: consultation.status });
+    await invalidateSearchCache("slot booked");
 
     if (expired) {
       await this.lifecycle.auditCancellation(
