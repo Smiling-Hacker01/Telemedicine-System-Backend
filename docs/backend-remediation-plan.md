@@ -137,6 +137,17 @@ Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
 
 **Phase exit:** the full security suite passes, and the auth E2E journey (register → enable MFA → log out → MFA login → recovery login → refresh rotation → reuse detection) is green.
 
+**As built (2026-12-20)**
+- Refresh tokens are **opaque** 256-bit random strings, not JWTs; only their SHA-256 digest is stored, so `JWT_REFRESH_SECRET` is gone. `JWT_REFRESH_EXPIRY` stays and must be a duration like `7d`.
+- Every refresh token row carries `mfaVerified`, so rotation keeps an admin session MFA-verified.
+- Two concurrent refreshes with the same token: exactly one wins and the family is revoked, the strict reading of reuse detection.
+- MFA tickets are **single-use** (Redis `SET NX`) in addition to the 5-failure burn. If Redis is down, MFA login fails closed with `503 SERVICE_UNAVAILABLE`.
+- The failed-attempt counter is a single row-local `UPDATE`, so parallel guesses are never lost. Wrong TOTP and recovery codes count toward it. The counter resets only after the full login succeeds, so MFA failures accumulate across tickets.
+- `/mfa/verify` returns the recovery codes (10 codes, `XXXXX-XXXXX`, Crockford base32) and a new MFA-verified session, so an admin can enrol and continue without logging in again.
+- Admin MFA is enforced in `authenticateToken`. Routes that an unverified admin may use (`me`, `mfa/setup`, `mfa/verify`, `logout-all`) opt in with `config.allowAdminWithoutMfa`.
+- The per-email login limit uses `fastify.createRateLimit` keyed on the validated (normalised) email. Both limits return `429 RATE_LIMIT_EXCEEDED`.
+- The auth-state cache TTL is `AUTH_STATE_CACHE_TTL_SEC` (default 30, 0 disables it). Only `logout-all` changes cached fields so far; Phase 9 admin user management must call `invalidateAuthState` too.
+
 ---
 
 ### Phase 3: Booking, slot and consultation integrity
@@ -352,6 +363,11 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | Stricter bounds: fee ≤ 99,999,999.99 with 2 decimals; ≤ 30 medications, each field bounded; ≤ 20 unique specialties; `durationDays` ≤ 365; empty profile update → 400 | 1 |
 | An unsafe `x-correlation-id` (not `[A-Za-z0-9._:-]{1,128}`) is replaced with a generated one | 1 |
 | `register` no longer accepts `role: ADMIN` | 2 |
+| Refresh tokens are opaque strings; the env var `JWT_REFRESH_SECRET` is replaced by `JWT_MFA_SECRET` (must differ from `JWT_ACCESS_SECRET`) | 2 |
+| `/mfa/setup` no longer returns recovery codes; `/mfa/verify` returns them plus new tokens. Re-enrolling while MFA is on needs `{ totpToken }` | 2 |
+| MFA tickets are single-use; new endpoints `POST /auth/mfa/disable`, `POST /auth/logout`, `POST /auth/logout-all` | 2 |
+| New error codes: `TOKEN_EXPIRED` (401), `ACCOUNT_LOCKED`, `ACCOUNT_DISABLED`, `MFA_REQUIRED` (403), `SERVICE_UNAVAILABLE` (503); every 429 is `RATE_LIMIT_EXCEEDED` | 2 |
+| Admins need an MFA-verified session for everything except enrolment | 2 |
 | Refresh tokens rotate: clients must store the **new** refresh token from every refresh; `POST /auth/logout` added | 2 |
 | `my-bookings` is for patients and doctors only; admins use `/admin/bookings` | 3 |
 | Unpaid bookings expire after `PAYMENT_HOLD_MINUTES` | 3 |

@@ -7,19 +7,19 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 
 | QA | Phase | Regression test | Status | PR / commit |
 | :--- | :---: | :--- | :--- | :--- |
-| 01 | 2 | phase2-auth › QA-01 | open | |
-| 02 | 2 | phase2-auth › QA-02 | open | |
+| 01 | 2 | phase2-auth › QA-01 | fixed | Phase 2 PR |
+| 02 | 2 | phase2-auth › QA-02 | fixed | Phase 2 PR |
 | 03 | 3 | phase3-booking › QA-03 | open | |
 | 04 | 1 | phase1-validation › QA-04a, 04b, 04c | fixed | Phase 1 PR |
 | 05 | 4 | phase4-payments › QA-05a, 05b | open | |
 | 06 | 4 | phase4-payments › QA-06 | open | |
 | 07 | 3 | phase3-booking › QA-07 | open | |
 | 08 | 4 | phase4-payments › QA-08 | open | |
-| 09 | 2 | phase2-auth › QA-09 | open | |
-| 10 | 2 | phase2-auth › QA-10a, 10b, 10c | open | |
-| 11 | 2 | phase2-auth › QA-11 | open | |
-| 12 | 2 | phase2-auth › QA-12 | open | |
-| 13 | 2 | phase2-auth › QA-13 | open | |
+| 09 | 2 | phase2-auth › QA-09 | fixed | Phase 2 PR |
+| 10 | 2 | phase2-auth › QA-10a, 10b, 10c | fixed | Phase 2 PR |
+| 11 | 2 | phase2-auth › QA-11 | fixed | Phase 2 PR |
+| 12 | 2 | phase2-auth › QA-12 | fixed | Phase 2 PR |
+| 13 | 2 | phase2-auth › QA-13 | fixed | Phase 2 PR |
 | 14 | 5 | phase5-phi › QA-14a, 14b | open | |
 | 15 | 3 | phase3-booking › QA-15 | open | |
 | 16 | 3 | phase3-booking › QA-16 | open | |
@@ -46,7 +46,7 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | 37 | 5 | phase5-phi › QA-37 | open | |
 | 38 | 4 | phase4-payments › QA-38 | open | |
 | 39 | 5 | phase5-phi › QA-39 | open | |
-| 40 | 2 | phase2-auth › QA-40 | open | |
+| 40 | 2 | phase2-auth › QA-40 | fixed | Phase 2 PR |
 | 41 | 4 | phase4-payments › QA-41 | open | |
 | 42 | 6 | phase6-search-admin › QA-42a, 42b | open | |
 | 43 | 1 | phase1-validation › QA-43a, 43b | fixed | Phase 1 PR |
@@ -57,7 +57,7 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | 48 | 7 | phase7-observability › QA-48a, 48b | open | |
 | 49 | 3 | phase3-booking › QA-49 | open | |
 | 50 | 3 | phase3-booking › QA-50 | open | |
-| 51 | 2 | phase2-auth › QA-51a, 51b | open | |
+| 51 | 2 | phase2-auth › QA-51a, 51b | fixed | Phase 2 PR |
 | 52 | 6 | phase6-search-admin › QA-52 | open | |
 | 53 | 6 | phase6-search-admin › QA-53 | open | |
 

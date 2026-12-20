@@ -154,7 +154,10 @@ The application will start with the following endpoints:
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://amrutam_user:amrutam_secure_pass@localhost:5434/amrutam_telemedicine?schema=public` |
 | `REDIS_URL` | Redis connection URL | `redis://localhost:6380` |
 | `JWT_ACCESS_SECRET` | 256-bit secret for signing access tokens | Min 32 characters |
-| `JWT_REFRESH_SECRET` | 256-bit secret for signing refresh tokens | Min 32 characters |
+| `JWT_MFA_SECRET` | Secret for signing 5-minute MFA challenge tickets; must differ from `JWT_ACCESS_SECRET` | Min 32 characters |
+| `JWT_ACCESS_EXPIRY` / `JWT_REFRESH_EXPIRY` | Access token and refresh token lifetimes (refresh tokens are opaque and stored hashed) | `15m` / `7d` |
+| `AUTH_RATE_LIMIT_MAX_PER_MINUTE` | Per-IP (and per-email for login) limit on credential endpoints | `10` |
+| `AUTH_STATE_CACHE_TTL_SEC` | How long a user's active/role/token-version state is cached (0 disables) | `30` |
 | `DATA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key (64 hex characters) | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
 | `MFA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key for TOTP secrets | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
 | `PAYMENT_WEBHOOK_SECRET` | HMAC secret for payment webhooks | Min 32 characters |
@@ -188,7 +191,7 @@ The database comprises 8 core business tables and 1 idempotency tracking table:
 
 | Module Route | Key Operations | Security & Guarantees |
 | :--- | :--- | :--- |
-| `/api/v1/auth` | Register, login, refresh, MFA setup (`/mfa/setup`), MFA verify (`/mfa/verify`), recovery login. | Account lockout after 5 failed attempts; RFC 6238 TOTP; 8 backup recovery codes. |
+| `/api/v1/auth` | Register (patient or doctor), login, refresh (rotating), logout, logout-all, MFA setup → verify (returns recovery codes), MFA login, recovery login, MFA disable. | Lockout after 5 failed attempts (password or MFA); RFC 6238 TOTP; 10 single-use hashed recovery codes; single-use MFA tickets; refresh-token reuse detection; admins must use MFA. |
 | `/api/v1/doctors` | Profile creation, update, public lookup, admin verification (`PATCH /:id/verify`). | RBAC (`DOCTOR`, `ADMIN`). |
 | `/api/v1/availability` | Single slot creation, bulk slot generator, overlap rejection, slot cancellation. | Conflict check preventing overlapping intervals. |
 | `/api/v1/bookings` | Atomic booking creation, patient/doctor booking history, cancellation. | **Pessimistic row locking (`SELECT ... FOR UPDATE`)**; `Idempotency-Key` replay. |
