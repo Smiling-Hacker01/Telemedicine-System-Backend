@@ -162,13 +162,15 @@ The application will start with the following endpoints:
 | `BOOKING_MAINTENANCE_INTERVAL_SEC` | How often the in-process job expires unpaid bookings and purges old idempotency records (0 disables) | `60` |
 | `DATA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key (64 hex characters) | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
 | `MFA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key for TOTP secrets | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
-| `PAYMENT_WEBHOOK_SECRET` | HMAC secret for payment webhooks | Min 32 characters |
+| `PAYMENT_WEBHOOK_SECRET` | HMAC secret for payment webhooks (`x-amrutam-signature: t=<unix>,v1=<hex>` over `t.` + raw body) | Min 32 characters |
+| `PAYMENT_WEBHOOK_TOLERANCE_SEC` | Maximum age (either direction) of a webhook timestamp | `300` |
+| `PAYMENT_PROVIDER` | Payment adapter; only `mock` exists until the real gateway lands. With `mock` outside production, a sandbox endpoint can complete payments | `mock` |
 
 ---
 
 ## 6. Database Architecture & Seed Data
 
-The database comprises 8 core business tables and 1 idempotency tracking table:
+The database comprises 8 core business tables plus tables for idempotency, refresh tokens and payment webhook events:
 
 1. `users`: Credentials, user role (`PATIENT`, `DOCTOR`, `ADMIN`), account lockout counters, MFA flags.
 2. `profiles`: Demographics, contact information, blood group.
@@ -179,6 +181,7 @@ The database comprises 8 core business tables and 1 idempotency tracking table:
 7. `payments`: Transaction IDs, amounts, settlement status (`INITIATED`, `PENDING`, `SUCCESS`, `FAILED`, `REFUND_PENDING`, `REFUNDED`).
 8. `audit_logs`: Regulatory audit trail capturing actor, action, resource, outcome, and correlation ID.
 9. `idempotency_records`: Per-user `Idempotency-Key` reservations and stored responses (24-hour retention).
+  `payment_webhook_events`: every verified provider event by `eventId`, so a redelivered event is applied at most once.
 
 ### Seeded Demo Accounts (Password for all: `AmrutamSecure2026!`)
 - **System Administrator**: `admin@amrutam.co.in`
@@ -199,7 +202,7 @@ The database comprises 8 core business tables and 1 idempotency tracking table:
 | `/api/v1/bookings` | Booking (verified doctors only), patient and doctor booking history, cancellation and rebooking; unpaid bookings expire after `PAYMENT_HOLD_MINUTES`. | **Slot row lock (`SELECT ... FOR UPDATE`) plus a unique active-booking index**; retries on serialization errors; per-user `Idempotency-Key` reserved before the request runs and replayed after. |
 | `/api/v1/consultations`| Lifecycle transitions (`SCHEDULED` -> `IN_PROGRESS` -> `COMPLETED`, `NO_SHOW`, `CANCELLED` with a reason). | One state machine; only the payment (or an audited admin override) confirms a booking; concurrent changes get `409`. |
 | `/api/v1/prescriptions`| Prescription issuance, consultation prescription retrieval. | **AES-256-GCM encrypted PHI**; doctor HMAC digital signature; BOLA access control. |
-| `/api/v1/payments` | Payment intent initiation, webhook listener (`/payments/webhook`). | **HMAC-SHA256 signature verification**; duplicate webhook idempotency; refund trigger. |
+| `/api/v1/payments` | Payment initiation (patient), status polling (`/consultation/:consultationId`), webhook (`/payments/webhook`), non-production sandbox (`/sandbox/:paymentId/complete`). | **HMAC-SHA256 over the raw body with a timestamp (replay window)**; event dedup by `eventId`; payment state machine; exact amount and currency check; a late payment on a cancelled booking becomes a refund. |
 | `/api/v1/search` | Search verified doctors by specialty, rating, fee range, and available date. | Redis caching with 60s TTL; bounded query pagination. |
 | `/api/v1/admin` | Platform KPI analytics, paginated compliance audit log queries. | Strict `ADMIN` role requirement; zero plaintext PHI in audit logs. |
 

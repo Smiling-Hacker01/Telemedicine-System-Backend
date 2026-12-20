@@ -3,7 +3,7 @@
 Each bug has a regression test in `tests/regression/` that asserts the **correct** behaviour. While the bug is open the test is wrapped in `knownBug(...)` (an expected failure). The fix commit changes it to `it(...)`.
 Run `SHOW_KNOWN_BUGS=1 npx vitest run tests/regression` to see every open bug fail with its real reason.
 
-Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and passes in CI).
+Status: `open`, `in progress`, `partial` (the regression test passes; part of the item is scheduled for a later phase, as noted), `fixed` (fixed = the test is a normal `it` and passes in CI).
 
 | QA | Phase | Regression test | Status | PR / commit |
 | :--- | :---: | :--- | :--- | :--- |
@@ -11,10 +11,10 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | 02 | 2 | phase2-auth › QA-02 | fixed | Phase 2 PR |
 | 03 | 3 | phase3-booking › QA-03 | fixed | Phase 3 PR |
 | 04 | 1 | phase1-validation › QA-04a, 04b, 04c | fixed | Phase 1 PR |
-| 05 | 4 | phase4-payments › QA-05a, 05b | open | |
-| 06 | 4 | phase4-payments › QA-06 | open | |
+| 05 | 4 | phase4-payments › QA-05a, 05b | fixed | Phase 4 PR |
+| 06 | 4 | phase4-payments › QA-06 | fixed | Phase 4 PR |
 | 07 | 3 | phase3-booking › QA-07 | fixed | Phase 3 PR |
-| 08 | 4 | phase4-payments › QA-08 | open | |
+| 08 | 4 | phase4-payments › QA-08 | partial: status polling + sandbox done; real checkout is Phase 12 | Phase 4 PR |
 | 09 | 2 | phase2-auth › QA-09 | fixed | Phase 2 PR |
 | 10 | 2 | phase2-auth › QA-10a, 10b, 10c | fixed | Phase 2 PR |
 | 11 | 2 | phase2-auth › QA-11 | fixed | Phase 2 PR |
@@ -27,8 +27,8 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | 18 | 3 | phase3-booking › QA-18 | fixed | Phase 3 PR |
 | 19 | 3 | phase3-booking › QA-19 | fixed | Phase 3 PR |
 | 20 | 3 | phase3-booking › QA-20 | fixed | Phase 3 PR |
-| 21 | 4 | phase4-payments › QA-21 | open | |
-| 22 | 4 | phase4-payments › QA-22 | open | |
+| 21 | 4 | phase4-payments › QA-21 | fixed | Phase 4 PR |
+| 22 | 4 | phase4-payments › QA-22 | fixed | Phase 4 PR |
 | 23 | 5 | phase5-phi › QA-23 | open | |
 | 24 | 3 | phase3-booking › QA-24 | fixed | Phase 3 PR |
 | 25 | 3 | phase3-booking › QA-25; race: booking-integrity › "slot cancellation racing a booking" | fixed | Phase 3 PR |
@@ -44,10 +44,10 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | 35 | 6 | phase6-search-admin › QA-35 (also covers `PAYMENT_PROVIDER`) | open | |
 | 36 | 5 | phase5-phi › QA-36 | open | |
 | 37 | 5 | phase5-phi › QA-37 | open | |
-| 38 | 4 | phase4-payments › QA-38 | open | |
+| 38 | 4 | phase4-payments › QA-38 | fixed | Phase 4 PR |
 | 39 | 5 | phase5-phi › QA-39 | open | |
 | 40 | 2 | phase2-auth › QA-40 | fixed | Phase 2 PR |
-| 41 | 4 | phase4-payments › QA-41 | open | |
+| 41 | 4 | phase4-payments › QA-41 | fixed | Phase 4 PR |
 | 42 | 6 | phase6-search-admin › QA-42a, 42b | open | |
 | 43 | 1 | phase1-validation › QA-43a, 43b | fixed | Phase 1 PR |
 | 44 | 7 | phase7-observability › QA-44 | open | |

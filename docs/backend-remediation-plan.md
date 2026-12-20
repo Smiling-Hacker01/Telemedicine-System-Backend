@@ -223,6 +223,18 @@ Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
 
 **Phase exit:** the payment E2E journey (book → initiate → sandbox success → scheduled; failure → retry → success; cancel after pay → refund pending → refund processed) passes, and a webhook replay test passes.
 
+**As built (2026-12-20)**
+- **Webhook pipeline:** the webhook route lives in its own Fastify context whose only body parser keeps the raw `Buffer` (64 KiB limit). The order is fixed: check the signature over the raw bytes (`401`), then require `application/json` (`415`), then parse (`400 MALFORMED_JSON_BODY`), then validate (`400 REQUEST_VALIDATION_FAILED`). An unsigned request therefore learns nothing about the body rules.
+- **Signature:** `x-amrutam-signature: t=<unix>,v1=<hex>` over `.` plus the raw body. Several `v1` entries are accepted, so the secret can be rotated without downtime. The tolerance is `PAYMENT_WEBHOOK_TOLERANCE_SEC` (default 300) in both directions.
+- **Dedup and ordering:** `payment_webhook_events` (unique `eventId`, with `eventType`, `paymentId` and `outcome`). The row is inserted with `ON CONFLICT DO NOTHING` as the first statement of the transaction, so concurrent copies of one event produce a single effect (tested with 5 at once). The transaction then locks slot → consultation → payment, the Phase 3 order, so a cancellation racing a success webhook is serialised and always ends `CANCELLED` with a refund pending.
+- **Effects** come from a pure `decideWebhookEffect` (exhaustively unit tested). Outcomes: `PAYMENT_SUCCESS`, `PAYMENT_FAILED`, `REFUND_PENDING` (paid after cancellation or expiry), `REFUND_PROCESSED`, `IDEMPOTENT_IGNORE` (same event, or the same effect already applied), `OUT_OF_ORDER`, `AMOUNT_MISMATCH`, `DUPLICATE_TRANSACTION` (the provider transaction id already belongs to another payment), `EVENT_UNHANDLED` and `PAYMENT_NOT_FOUND`. All of these are `200`, so the provider stops retrying, and every abnormal one is audited. A payment that arrives after the hold passed but before the expiry job ran still confirms the booking.
+- **Payment state machine:** `FAILED → PENDING` (re-initiate) and `FAILED → SUCCESS` are retries. `refund.processed` must match the amount. Payment metadata keeps `failureReason`, `refundTransactionId` and the last event.
+- **Initiate** is for patients only (`403` for anyone else). It refuses a booking whose hold has expired (`409 PAYMENT_HOLD_EXPIRED`) or that isn't unpaid (`409 INVALID_STATE_TRANSITION`). It moves the payment to `PENDING` with a compare-and-set, so parallel calls return one intent and write one audit entry. The response has `amount` as a 2-dp string, `payBy`, and, outside production, `sandboxCompleteUrl`. The fake `checkoutUrl` is gone.
+- **Status:** `GET /payments/consultation/:consultationId` for the patient, the assigned doctor or an admin.
+- **Sandbox:** `POST /payments/sandbox/:paymentId/complete` with `{ outcome: success | failure | refund }`, for the payer or an admin. It signs the event and sends it through the real webhook route. The route is registered only when `PAYMENT_PROVIDER=mock` and `NODE_ENV` is not `production` (route-table test).
+- `PAYMENT_PROVIDER` is now an enum (only `mock` until Phase 12), so a typo fails at start-up instead of silently using the mock.
+- **Not yet:** calling a real provider for refunds (`REFUND_PENDING` is completed by the provider's `refund.processed`, or by the sandbox); real checkout (Phase 12); a retention policy for `payment_webhook_events` (Phase 8 jobs). The webhook is under the global per-IP rate limit; a provider allow-list belongs with the real adapter.
+
 ---
 
 ### Phase 5: PHI, PII and data exposure
@@ -392,6 +404,9 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | `GET /availability` lists only verified doctors' slots; cancelling a cancelled slot returns `200` | 3 |
 | Webhook signature format `t=…,v1=…` over the raw body | 4 |
 | `payments/initiate` returns `403` (not `401`) for another user's booking | 4 |
+| `payments/initiate` is patient-only, moves the payment to `PENDING`, returns `amount` as a string plus `payBy` (no `checkoutUrl`), and answers `409 PAYMENT_HOLD_EXPIRED` after the hold | 4 |
+| Webhook responses: `{ received: true, status }` with the outcomes listed in the Phase 4 as-built notes; unknown events are `200 EVENT_UNHANDLED`; signed but invalid bodies are `400`/`415`/`413` | 4 |
+| New `GET /payments/consultation/:consultationId`; non-production `POST /payments/sandbox/:paymentId/complete`; new env var `PAYMENT_WEBHOOK_TOLERANCE_SEC`; `PAYMENT_PROVIDER` must be `mock` | 4 |
 | Consultation and booking responses have `hasPrescription` and no `prescription` object | 5 |
 | Public doctor and search responses no longer include `email` or the full profile | 5 |
 | `GET /availability` needs `doctorId` or a date range, and is paginated | 6 |
