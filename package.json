@@ -22,7 +22,9 @@
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
-    "benchmark": "tsx scripts/load-benchmark.ts"
+    "benchmark": "tsx scripts/load-benchmark.ts",
+    "openapi:generate": "tsx scripts/generate-openapi.ts",
+    "openapi:check": "tsx scripts/generate-openapi.ts --check"
   },
   "keywords": [
     "telemedicine",

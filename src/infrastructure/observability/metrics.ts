@@ -27,9 +27,32 @@ export const paymentTransactionsCounter = new client.Counter({
   labelNames: ["status", "provider"],
 });
 
-export const activeSlotsGauge = new client.Gauge({
-  name: "amrutam_active_availability_slots",
-  help: "Current number of available slots",
-});
-
 export const prometheusRegistry = client.register;
+
+/** The `route` label for a request whose URL matched no route (QA-48). */
+export const UNMATCHED_ROUTE = "UNMATCHED";
+
+/**
+ * The route *pattern* (`/api/v1/doctors/:id`), never the raw URL: a raw URL
+ * would mint a new label value (a new time series) for every distinct id,
+ * typo or scanner probe, and exhaust the metrics store.
+ */
+export function routeLabel(request: {
+  routeOptions?: { url?: string };
+}): string {
+  return request.routeOptions?.url || UNMATCHED_ROUTE;
+}
+
+export type MetricsAccess = "token" | "open" | "disabled";
+
+/**
+ * Who may scrape /metrics: anyone with METRICS_TOKEN when it is set; with no
+ * token, anyone outside production and no one in production.
+ */
+export function metricsAccess(e: {
+  METRICS_TOKEN?: string;
+  NODE_ENV: string;
+}): MetricsAccess {
+  if (e.METRICS_TOKEN) return "token";
+  return e.NODE_ENV === "production" ? "disabled" : "open";
+}

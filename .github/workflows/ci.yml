@@ -88,6 +88,9 @@ jobs:
       - name: Check Formatting
         run: npx prettier --check "src/**/*.ts" "tests/**/*.ts"
 
+      - name: OpenAPI Document Is Up To Date
+        run: npm run openapi:check
+
   test-and-coverage:
     name: Automated Test Suite & Coverage Gates
     runs-on: ubuntu-latest

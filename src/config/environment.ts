@@ -118,6 +118,19 @@ const environmentSchema = z.object({
 
   // CORS
   CORS_ORIGIN: z.string().default("*"),
+
+  // Observability
+  // Bearer token Prometheus must send to GET /metrics. Unset: /metrics is
+  // open outside production and disabled (404) in production (QA-48).
+  METRICS_TOKEN: z
+    .string()
+    .min(32, "METRICS_TOKEN must be at least 32 characters")
+    .optional(),
+  // Serve the Swagger UI and /docs/json. Default: on, except in production.
+  ENABLE_API_DOCS: z
+    .enum(["true", "false"])
+    .optional()
+    .transform((v) => (v === undefined ? undefined : v === "true")),
 });
 
 /** Secrets that must all be different: reusing one widens the blast radius of a leak. */
@@ -128,6 +141,7 @@ const DISTINCT_SECRETS = [
   "DATA_ENCRYPTION_KEY",
   "PRESCRIPTION_SIGNING_KEY",
   "PAYMENT_WEBHOOK_SECRET",
+  "METRICS_TOKEN",
 ] as const;
 
 export const refinedEnvironmentSchema = environmentSchema.superRefine(
@@ -135,6 +149,7 @@ export const refinedEnvironmentSchema = environmentSchema.superRefine(
     const seen = new Map<string, string>();
     for (const name of DISTINCT_SECRETS) {
       const value = e[name];
+      if (value === undefined) continue;
       const earlier = seen.get(value);
       if (earlier) {
         ctx.addIssue({
