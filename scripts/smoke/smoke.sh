@@ -111,6 +111,45 @@ if [[ "${SMOKE_PHASE:-0}" -ge 3 ]]; then
   fi
 fi
 
+# Phase 4 checks: payments and webhook
+if [[ "${SMOKE_PHASE:-0}" -ge 4 ]]; then
+  check "webhook without signature is 401" 401 POST /api/v1/payments/webhook '{"event":"payment.succeeded"}'
+  call POST /api/v1/payments/webhook "" '{"event":"x"}' "x-amrutam-signature: t=1,v1=00"
+  expect_code "webhook with a bad signature is 401" 401
+  check "payment status needs JWT" 401 GET /api/v1/payments/consultation/00000000-0000-4000-8000-000000000000
+
+  now=$(node -e 'console.log(new Date().toISOString())')
+  call GET "/api/v1/availability/?status=AVAILABLE&startDate=$now"
+  slot=$(echo "$BODY" | json ".data.slots[0]?.id")
+  if [[ -z "$slot" ]]; then
+    echo "SKIP  payment cycle: no open future slot of a verified doctor (seed the database)"
+  else
+    payer=$(register pay)
+    call POST /api/v1/bookings/ "$payer" "{\"slotId\":\"$slot\",\"consultationType\":\"VIDEO\"}"
+    expect_code "book a slot to pay for" 201
+    cid=$(echo "$BODY" | json ".data.consultation.id")
+    call POST /api/v1/payments/initiate "$payer" "{\"consultationId\":\"$cid\"}"
+    expect_code "initiate payment" 200
+    sandbox=$(echo "$BODY" | json ".data.sandboxCompleteUrl")
+    if [[ -z "$sandbox" ]]; then
+      echo "SKIP  sandbox payment: the server has no sandbox (production or a real provider)"
+    else
+      call POST "$sandbox" "$payer" '{"outcome":"success"}'
+      [[ "$(echo "$BODY" | json ".status")" == "PAYMENT_SUCCESS" ]] && pass "sandbox payment succeeds" || fail "sandbox payment: $CODE ${BODY:0:160}"
+      call GET "/api/v1/payments/consultation/$cid" "$payer"
+      [[ "$(echo "$BODY" | json ".data.payment.consultationStatus")" == "SCHEDULED" ]] && pass "paid booking is SCHEDULED" || fail "paid booking status: ${BODY:0:160}"
+    fi
+    call POST "/api/v1/bookings/$cid/cancel" "$payer" '{"cancellationReason":"Smoke test cleanup"}'
+    expect_code "cancel the paid booking" 200
+    if [[ -n "$sandbox" ]]; then
+      call GET "/api/v1/payments/consultation/$cid" "$payer"
+      [[ "$(echo "$BODY" | json ".data.payment.status")" == "REFUND_PENDING" ]] && pass "cancelled paid booking is REFUND_PENDING" || fail "refund pending: ${BODY:0:160}"
+      call POST "$sandbox" "$payer" '{"outcome":"refund"}'
+      [[ "$(echo "$BODY" | json ".status")" == "REFUND_PROCESSED" ]] && pass "refund completes" || fail "refund: $CODE ${BODY:0:160}"
+    fi
+  fi
+fi
+
 echo
 if [[ $failures -eq 0 ]]; then echo "Smoke: all checks passed"; else echo "Smoke: $failures check(s) failed"; fi
 exit $failures

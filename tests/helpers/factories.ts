@@ -228,6 +228,9 @@ export class TestData {
       await prisma.prescription.deleteMany({
         where: { consultation: consultationScope },
       });
+      await prisma.paymentWebhookEvent.deleteMany({
+        where: { payment: { consultation: consultationScope } },
+      });
       await prisma.payment.deleteMany({
         where: { consultation: consultationScope },
       });

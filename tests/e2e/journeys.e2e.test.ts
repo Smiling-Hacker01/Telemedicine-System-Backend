@@ -7,9 +7,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import {
   buildTestApp,
+  signedWebhook,
+  TEST_PASSWORD,
   TestData,
   totpFor,
   uniqueTag,
+  webhookSignature,
 } from "../helpers/index.js";
 import { expireUnpaidBookings } from "../../src/modules/bookings/booking-maintenance.js";
 
@@ -41,9 +44,105 @@ describe("E2E journeys", () => {
   it.todo(
     "J1 patient happy path: register → search → book → pay (sandbox) → consult → prescription → read with signatureValid",
   );
-  it.todo(
-    "J2 cancel and rebook: book → pay → cancel → refund pending → refund processed → second patient books the same slot",
-  );
+  it("J2 cancel and rebook: book → pay (failure, retry, success) → cancel → refund pending → refund processed → second patient books the same slot", async () => {
+    // Doctor verification is an admin step (J4); start from a verified doctor.
+    const { doctor } = await data.createDoctor({ fee: 750 });
+    const slot = await data.createSlot({ doctorId: doctor.id });
+    const register = async (tag: string) => {
+      const res = await call("POST", "/auth/register", {
+        payload: {
+          email: `j2.${tag}.${uniqueTag()}@test.amrutam.local`,
+          password: "J2-Journey-Pass1",
+          firstName: "Jay",
+          lastName: "Two",
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      data.trackUser(res.json().data.user.id);
+      return res.json().data.tokens.accessToken as string;
+    };
+    const alice = await register("a");
+    const bob = await register("b");
+    const book = (token: string) =>
+      call("POST", "/bookings", {
+        token,
+        payload: { slotId: slot.id, consultationType: "VIDEO" },
+      });
+    const poll = async (id: string) =>
+      (
+        await call("GET", `/payments/consultation/${id}`, { token: alice })
+      ).json().data.payment;
+
+    const booked = await book(alice);
+    expect(booked.statusCode).toBe(201);
+    const id = booked.json().data.consultation.id;
+
+    // Checkout, a declined card, then a successful retry.
+    const intent = await call("POST", "/payments/initiate", {
+      token: alice,
+      payload: { consultationId: id },
+    });
+    expect(intent.json().data).toMatchObject({
+      status: "PENDING",
+      amount: "750.00",
+    });
+    const sandbox = intent
+      .json()
+      .data.sandboxCompleteUrl.replace("/api/v1", "");
+    const declined = await call("POST", sandbox, {
+      token: alice,
+      payload: { outcome: "failure", failureReason: "Card declined" },
+    });
+    expect(declined.json().status).toBe("PAYMENT_FAILED");
+    expect(await poll(id)).toMatchObject({
+      status: "FAILED",
+      failureReason: "Card declined",
+    });
+    const retry = await call("POST", "/payments/initiate", {
+      token: alice,
+      payload: { consultationId: id },
+    });
+    expect(retry.json().data.status).toBe("PENDING");
+    expect(
+      (
+        await call("POST", sandbox, {
+          token: alice,
+          payload: { outcome: "success" },
+        })
+      ).json().status,
+    ).toBe("PAYMENT_SUCCESS");
+    expect(await poll(id)).toMatchObject({
+      status: "SUCCESS",
+      consultationStatus: "SCHEDULED",
+      failureReason: null,
+    });
+
+    // While booked and paid, nobody else can take the slot.
+    expect((await book(bob)).json().errorCode).toBe("SLOT_UNAVAILABLE");
+
+    // Cancel, then the provider confirms the refund.
+    const cancelled = await call("POST", `/bookings/${id}/cancel`, {
+      token: alice,
+      payload: { cancellationReason: "Feeling better now" },
+    });
+    expect(cancelled.statusCode).toBe(200);
+    expect(await poll(id)).toMatchObject({
+      status: "REFUND_PENDING",
+      consultationStatus: "CANCELLED",
+    });
+    expect(
+      (
+        await call("POST", sandbox, {
+          token: alice,
+          payload: { outcome: "refund" },
+        })
+      ).json().status,
+    ).toBe("REFUND_PROCESSED");
+    expect(await poll(id)).toMatchObject({ status: "REFUNDED" });
+
+    // The slot is free again.
+    expect((await book(bob)).statusCode).toBe(201);
+  });
   it("J3 abandoned payment: book → no payment → hold expires (fake clock) → slot free → rebook", async () => {
     // Doctor verification is an admin step (J4, Phase 6); start from a verified doctor.
     const { doctor } = await data.createDoctor();
@@ -208,7 +307,132 @@ describe("E2E journeys", () => {
     ).toBe(401);
   });
 
-  it.todo(
-    "J6 attacker suite: self-register ADMIN, ticket as Bearer, cross-patient reads, webhook replay, cross-user idempotency key",
-  );
+  it("J6 attacker suite: self-register ADMIN, ticket as Bearer, cross-patient reads, webhook replay, cross-user idempotency key", async () => {
+    // 1. Registering as an admin is refused.
+    const asAdmin = await call("POST", "/auth/register", {
+      payload: {
+        email: `j6.admin.${uniqueTag()}@test.amrutam.local`,
+        password: "J6-Journey-Pass1",
+        firstName: "Mal",
+        lastName: "Lory",
+        role: "ADMIN",
+      },
+    });
+    expect(asAdmin.statusCode).toBe(400);
+
+    // 2. An MFA ticket is not an access token.
+    const { user: mfaUser } = await data.createMfaUser();
+    const pw = await call("POST", "/auth/login", {
+      payload: { email: mfaUser.email, password: TEST_PASSWORD },
+    });
+    const ticket = pw.json().data.mfaTicket as string;
+    expect(ticket).toBeTruthy();
+    for (const url of ["/auth/me", "/bookings/my-bookings"]) {
+      expect((await call("GET", url, { token: ticket })).statusCode).toBe(401);
+    }
+
+    // Victim and attacker, both real patients.
+    const register = async (tag: string) => {
+      const res = await call("POST", "/auth/register", {
+        payload: {
+          email: `j6.${tag}.${uniqueTag()}@test.amrutam.local`,
+          password: "J6-Journey-Pass1",
+          firstName: "Jay",
+          lastName: "Six",
+        },
+      });
+      data.trackUser(res.json().data.user.id);
+      return res.json().data.tokens.accessToken as string;
+    };
+    const victim = await register("victim");
+    const attacker = await register("attacker");
+    const { doctor } = await data.createDoctor();
+    const slot = await data.createSlot({ doctorId: doctor.id });
+
+    // 5. The victim books with an Idempotency-Key; the attacker reuses it.
+    const key = `j6-${uniqueTag()}`;
+    const bookWith = (token: string) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/bookings",
+        headers: { authorization: `Bearer ${token}`, "idempotency-key": key },
+        payload: { slotId: slot.id, consultationType: "VIDEO" },
+      });
+    const victimBooking = await bookWith(victim);
+    expect(victimBooking.statusCode).toBe(201);
+    const id = victimBooking.json().data.consultation.id;
+    const stolen = await bookWith(attacker);
+    expect(stolen.headers["x-idempotent-replay"]).toBeUndefined();
+    expect(stolen.json().errorCode).toBe("SLOT_UNAVAILABLE");
+    expect(stolen.body).not.toContain(id);
+
+    // 3. Cross-patient reads and actions are refused.
+    for (const url of [
+      `/bookings/${id}`,
+      `/consultations/${id}`,
+      `/payments/consultation/${id}`,
+    ]) {
+      expect(
+        (await call("GET", url, { token: attacker })).statusCode,
+        url,
+      ).toBe(403);
+    }
+    expect(
+      (
+        await call("POST", "/payments/initiate", {
+          token: attacker,
+          payload: { consultationId: id },
+        })
+      ).statusCode,
+    ).toBe(403);
+    expect(
+      (
+        await call("POST", `/bookings/${id}/cancel`, {
+          token: attacker,
+          payload: { cancellationReason: "Not mine to cancel" },
+        })
+      ).statusCode,
+    ).toBe(403);
+
+    // 4. A captured webhook cannot be replayed: not as is, and not later.
+    const amount = Number(
+      victimBooking.json().data.consultation.doctor.consultationFee,
+    );
+    const captured = signedWebhook({
+      event: "payment.succeeded",
+      data: {
+        consultationId: id,
+        transactionId: `txn_${uniqueTag()}`,
+        amount,
+        currency: "INR",
+      },
+    });
+    const deliver = (headers: Record<string, string>) =>
+      app.inject({
+        method: "POST",
+        url: "/api/v1/payments/webhook",
+        headers,
+        payload: captured.payload,
+      });
+    expect((await deliver(captured.headers)).json().status).toBe(
+      "PAYMENT_SUCCESS",
+    );
+    expect((await deliver(captured.headers)).json().status).toBe(
+      "IDEMPOTENT_IGNORE",
+    );
+    const tenMinutesAgo = Math.floor(Date.now() / 1000) - 600;
+    const stale = await deliver({
+      ...captured.headers,
+      "x-amrutam-signature": webhookSignature(captured.payload, {
+        timestamp: tenMinutesAgo,
+      }),
+    });
+    expect(stale.statusCode).toBe(401);
+    // Nothing the attacker did changed the victim's booking.
+    const mine = await call("GET", `/bookings/${id}`, { token: victim });
+    expect(mine.json().data.consultation).toMatchObject({
+      status: "SCHEDULED",
+      patientId: expect.any(String),
+    });
+  });
 });
