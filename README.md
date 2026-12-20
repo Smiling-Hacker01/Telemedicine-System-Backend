@@ -161,7 +161,8 @@ The application will start with the following endpoints:
 | `PAYMENT_HOLD_MINUTES` | How long an unpaid booking holds its slot before it expires | `15` |
 | `BOOKING_MAINTENANCE_INTERVAL_SEC` | How often the in-process job expires unpaid bookings and purges old idempotency records (0 disables) | `60` |
 | `DATA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key (64 hex characters) | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
-| `MFA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key for TOTP secrets | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
+| `PRESCRIPTION_SIGNING_KEY` | HMAC-SHA256 key for prescription signatures (v2). Start-up fails if it, or any other secret, equals another secret | Min 32 characters |
+| `MFA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key for TOTP secrets | `fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210` (must differ from `DATA_ENCRYPTION_KEY`) |
 | `PAYMENT_WEBHOOK_SECRET` | HMAC secret for payment webhooks (`x-amrutam-signature: t=<unix>,v1=<hex>` over `t.` + raw body) | Min 32 characters |
 | `PAYMENT_WEBHOOK_TOLERANCE_SEC` | Maximum age (either direction) of a webhook timestamp | `300` |
 | `PAYMENT_PROVIDER` | Payment adapter; only `mock` exists until the real gateway lands. With `mock` outside production, a sandbox endpoint can complete payments | `mock` |
@@ -176,12 +177,14 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 2. `profiles`: Demographics, contact information, blood group.
 3. `doctors`: Medical licenses, verified status, specialties array, consultation fees, ratings.
 4. `availability_slots`: Slot start and end timestamps, status (`AVAILABLE`, `HELD`, `BOOKED`, `CANCELLED`).
-5. `consultations`: Booking reference (`AMR-YYYYMMDD-XXXXXXXX`), status lifecycle, payment deadline (`paymentDueAt`), video meeting room URL. A slot keeps its full booking history; the unique `activeSlotId` allows at most one active booking per slot.
-6. `prescriptions`: Encrypted diagnosis, encrypted medications list, digital signature, immutability flag.
+5. `consultations`: Booking reference (`AMR-YYYYMMDD-XXXXXXXX`), status lifecycle, payment deadline (`paymentDueAt`), video meeting room URL, encrypted patient `notes` and doctor `clinicalNotes`. A slot keeps its full booking history; the unique `activeSlotId` allows at most one active booking per slot.
+6. `prescriptions`: Encrypted diagnosis, medications and advice; HMAC signature with its `signatureVersion` (v2); immutability flag.
 7. `payments`: Transaction IDs, amounts, settlement status (`INITIATED`, `PENDING`, `SUCCESS`, `FAILED`, `REFUND_PENDING`, `REFUNDED`).
 8. `audit_logs`: Regulatory audit trail capturing actor, action, resource, outcome, and correlation ID.
 9. `idempotency_records`: Per-user `Idempotency-Key` reservations and stored responses (24-hour retention).
   `payment_webhook_events`: every verified provider event by `eventId`, so a redelivered event is applied at most once.
+
+**Upgrading data written before Phase 5:** after `npm run db:migrate:deploy`, run `npx tsx scripts/migrations/encrypt-consultation-notes.ts` once to encrypt existing consultation notes. It is idempotent and safe to re-run; exit code 2 means some rows changed during the run (run it again). Prescriptions issued before Phase 5 keep their old signature and read as `signatureValid: false`.
 
 ### Seeded Demo Accounts (Password for all: `AmrutamSecure2026!`)
 - **System Administrator**: `admin@amrutam.co.in`
@@ -197,30 +200,33 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 | Module Route | Key Operations | Security & Guarantees |
 | :--- | :--- | :--- |
 | `/api/v1/auth` | Register (patient or doctor), login, refresh (rotating), logout, logout-all, MFA setup → verify (returns recovery codes), MFA login, recovery login, MFA disable. | Lockout after 5 failed attempts (password or MFA); RFC 6238 TOTP; 10 single-use hashed recovery codes; single-use MFA tickets; refresh-token reuse detection; admins must use MFA. |
-| `/api/v1/doctors` | Profile creation, update, public lookup, admin verification (`PATCH /:id/verify`). | RBAC (`DOCTOR`, `ADMIN`). |
+| `/api/v1/doctors` | Profile creation, update (audited with the changed fields), public lookup (verified doctors only), admin verification (`PATCH /:id/verify`). | RBAC (`DOCTOR`, `ADMIN`); the public view carries no contact or personal fields. |
 | `/api/v1/availability` | Single slot creation, bulk slot generator (re-opens cancelled slots), slot cancellation; the public list shows verified doctors only. | Per-doctor advisory lock makes the overlap check and insert atomic; a booked or held slot cannot be withdrawn. |
 | `/api/v1/bookings` | Booking (verified doctors only), patient and doctor booking history, cancellation and rebooking; unpaid bookings expire after `PAYMENT_HOLD_MINUTES`. | **Slot row lock (`SELECT ... FOR UPDATE`) plus a unique active-booking index**; retries on serialization errors; per-user `Idempotency-Key` reserved before the request runs and replayed after. |
-| `/api/v1/consultations`| Lifecycle transitions (`SCHEDULED` -> `IN_PROGRESS` -> `COMPLETED`, `NO_SHOW`, `CANCELLED` with a reason). | One state machine; only the payment (or an audited admin override) confirms a booking; concurrent changes get `409`. |
-| `/api/v1/prescriptions`| Prescription issuance, consultation prescription retrieval. | **AES-256-GCM encrypted PHI**; doctor HMAC digital signature; BOLA access control. |
+| `/api/v1/consultations`| Lifecycle transitions (`SCHEDULED` -> `IN_PROGRESS` -> `COMPLETED`, `NO_SHOW`, `CANCELLED` with a reason); clinical notes (`PATCH /:id/notes`, assigned doctor, `IN_PROGRESS` or within 24 h of completion). | Every read audited (`CONSULTATION_VIEWED`, refusals too); notes encrypted at rest; One state machine; only the payment (or an audited admin override) confirms a booking; concurrent changes get `409`. |
+| `/api/v1/prescriptions`| Prescription issuance, consultation prescription retrieval (with `signatureValid`). | **AES-256-GCM encrypted PHI**; HMAC signature v2 under a dedicated key, verified on every read; tampered data is `409 PRESCRIPTION_INTEGRITY_FAILURE`; reads audited; BOLA access control. |
 | `/api/v1/payments` | Payment initiation (patient), status polling (`/consultation/:consultationId`), webhook (`/payments/webhook`), non-production sandbox (`/sandbox/:paymentId/complete`). | **HMAC-SHA256 over the raw body with a timestamp (replay window)**; event dedup by `eventId`; payment state machine; exact amount and currency check; a late payment on a cancelled booking becomes a refund. |
 | `/api/v1/search` | Search verified doctors by specialty, rating, fee range, and available date. | Redis caching with 60s TTL; bounded query pagination. |
-| `/api/v1/admin` | Platform KPI analytics, paginated compliance audit log queries. | Strict `ADMIN` role requirement; zero plaintext PHI in audit logs. |
+| `/api/v1/admin` | Platform KPI analytics, paginated compliance audit log queries, any doctor by id (`/doctors/:id`). | Strict `ADMIN` role requirement; zero plaintext PHI in audit logs. |
 
 ---
 
 ## 8. Security, Encryption & OWASP Compliance
 
 1. **Zero Plaintext Medical Data (PHI)**:
-   - Patient diagnosis, prescribed medications, and clinical advice are encrypted in the database using **AES-256-GCM** authenticated encryption with random 12-byte initialization vectors (IVs) and 16-byte authentication tags.
+   - Patient diagnosis, prescribed medications, and clinical advice are encrypted, as are consultation notes, in the database using **AES-256-GCM** authenticated encryption with random 12-byte initialization vectors (IVs) and 16-byte authentication tags.
 2. **Broken Object-Level Authorization (BOLA) Prevention**:
    - Access to consultation notes and prescriptions is strictly bound to the authenticated patient or the assigned doctor. Unauthorized third-party queries return `403 Forbidden`.
 3. **Doctor Non-Repudiation**:
-   - Every prescription includes an HMAC-SHA256 cryptographic signature computed from the doctor's license, consultation ID, diagnosis, and medications.
+   - Every prescription carries an HMAC-SHA256 signature (v2) under `PRESCRIPTION_SIGNING_KEY`, over canonical JSON of the doctor, licence, consultation, patient, diagnosis, medications, advice and version. Reads report `signatureValid`.
 4. **Credential Protection**:
    - Bcrypt with 12 salt rounds.
    - Account lockout triggered after 5 failed attempts for 15 minutes.
 5. **Log Minimization**:
-   - Pino logger redacts passwords, tokens, Authorization headers, TOTP secrets, and prescription medical text.
+   - Log lines and audit metadata are redacted at any depth (passwords, secrets, tokens, MFA tickets, Authorization headers, diagnosis, medications, advice and notes).
+
+6. **Minimal Responses**:
+   - Every route declares a response schema; undeclared fields are dropped. A PII/PHI leak-scanner test calls every GET route as every role.
 
 For full STRIDE analysis, refer to [docs/security-threat-model.md](docs/security-threat-model.md).
 
