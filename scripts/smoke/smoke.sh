@@ -35,6 +35,14 @@ if [[ "${SMOKE_PHASE:-0}" -ge 1 ]]; then
   check "non-UUID param is 400"   400 GET  /api/v1/doctors/not-a-uuid
 fi
 
+# Phase 2 checks: auth hardening
+if [[ "${SMOKE_PHASE:-0}" -ge 2 ]]; then
+  check "register as ADMIN is 400"     400 POST /api/v1/auth/register '{"email":"smoke.admin@example.com","password":"SmokePass1!","firstName":"S","lastName":"A","role":"ADMIN"}'
+  check "unknown refresh token is 401" 401 POST /api/v1/auth/refresh-token '{"refreshToken":"not-a-real-token"}'
+  check "logout is idempotent (204)"   204 POST /api/v1/auth/logout '{"refreshToken":"not-a-real-token"}'
+  check "logout-all needs JWT"         401 POST /api/v1/auth/logout-all
+fi
+
 echo
 if [[ $failures -eq 0 ]]; then echo "Smoke: all checks passed"; else echo "Smoke: $failures check(s) failed"; fi
 exit $failures
