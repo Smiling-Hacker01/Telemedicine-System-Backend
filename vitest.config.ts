@@ -25,6 +25,7 @@ export default defineConfig({
         'prisma.config.ts',
         'vitest.config.ts',
         'eslint.config.mjs',
+        '.github/**',
         'scripts/**',
         'src/server.ts',
         'src/shared/types/**',
@@ -37,6 +38,9 @@ export default defineConfig({
       },
     },
     testTimeout: 20000,
+    // beforeAll builds the whole Fastify app (plugins, swagger, schemas); give it
+    // headroom on loaded CI runners.
+    hookTimeout: 30000,
   },
   resolve: {
     alias: {
