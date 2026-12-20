@@ -10,7 +10,7 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | 01 | 2 | phase2-auth › QA-01 | open | |
 | 02 | 2 | phase2-auth › QA-02 | open | |
 | 03 | 3 | phase3-booking › QA-03 | open | |
-| 04 | 1 | phase1-validation › QA-04a, 04b, 04c | open | |
+| 04 | 1 | phase1-validation › QA-04a, 04b, 04c | fixed | Phase 1 PR |
 | 05 | 4 | phase4-payments › QA-05a, 05b | open | |
 | 06 | 4 | phase4-payments › QA-06 | open | |
 | 07 | 3 | phase3-booking › QA-07 | open | |
@@ -33,12 +33,12 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | 24 | 3 | phase3-booking › QA-24 | open | |
 | 25 | 3 | phase3-booking › QA-25 (HELD slot; the race itself gets a concurrency test with the fix) | open | |
 | 26 | 3 | `it.todo` in phase7 file. Needs the error classifier that the fix introduces; a unit test lands with it | open | |
-| 27 | 1 | phase1-validation › QA-27 | open | |
-| 28 | 1 | phase1-validation › QA-28 | open | |
-| 29 | 1 | phase1-validation › QA-29 | open | |
-| 30 | 1 | phase1-validation › QA-30 | open | |
-| 31 | 1, 6 | phase1-validation › QA-31 (dates); phase6-search-admin › QA-31b (timezone) | open | |
-| 32 | 1, 5, 6 | phase1 › QA-32a; phase5 › QA-32b; phase6 › QA-32c, 32d | open | |
+| 27 | 1 | phase1-validation › QA-27 | fixed | Phase 1 PR |
+| 28 | 1 | phase1-validation › QA-28 | fixed | Phase 1 PR |
+| 29 | 1 | phase1-validation › QA-29 | fixed | Phase 1 PR |
+| 30 | 1 | phase1-validation › QA-30 | fixed | Phase 1 PR |
+| 31 | 1, 6 | phase1-validation › QA-31 (dates); phase6-search-admin › QA-31b (timezone) | partial: dates fixed (Phase 1); timezone open (Phase 6) | Phase 1 PR |
+| 32 | 1, 5, 6 | phase1 › QA-32a; phase5 › QA-32b; phase6 › QA-32c, 32d | partial: 32a fixed (Phase 1); 32b–d open | Phase 1 PR |
 | 33 | 6 | phase6-search-admin › QA-33 | open | |
 | 34 | 6 | phase6-search-admin › QA-34 | open | |
 | 35 | 6 | phase6-search-admin › QA-35 (also covers `PAYMENT_PROVIDER`) | open | |
@@ -49,9 +49,9 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | 40 | 2 | phase2-auth › QA-40 | open | |
 | 41 | 4 | phase4-payments › QA-41 | open | |
 | 42 | 6 | phase6-search-admin › QA-42a, 42b | open | |
-| 43 | 1 | phase1-validation › QA-43a, 43b | open | |
+| 43 | 1 | phase1-validation › QA-43a, 43b | fixed | Phase 1 PR |
 | 44 | 7 | phase7-observability › QA-44 | open | |
-| 45 | 1 | phase1-validation › QA-45a, 45b, 45c | open | |
+| 45 | 1 | phase1-validation › QA-45a, 45b, 45c | fixed | Phase 1 PR |
 | 46 | 3 | phase3-booking › QA-46 | open | |
 | 47 | 5, 7 | phase5-phi › QA-47a (audit); phase7 › QA-47b (seed) | open | |
 | 48 | 7 | phase7-observability › QA-48a, 48b | open | |

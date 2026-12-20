@@ -81,24 +81,28 @@ Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
   1. `AppError` (unchanged)
   2. Fastify validation errors and any stray `ZodError` → `400 REQUEST_VALIDATION_FAILED` with `errors: [{ path, message, code }]`
   3. `FastifyError` with a 4xx `statusCode` (bad JSON `400`, `413`, `415`, rate-limit `429`) → the same status in RFC 7807 shape, plus a `Retry-After` header for 429
-  4. Prisma errors: `P2002` → 409, `P2025` → 404, `P2000`/`P2020`/`P2023` → 400, `PrismaClientValidationError` → 400 (a safety net; validation should catch these first)
+  4. Prisma errors: `P2002` → 409, `P2025` → 404, `P2000`/`P2020`/`P2023` → 400. `PrismaClientValidationError` stays a **500** (decided during implementation): with route schemas in place it means our code built a bad query, which is a bug to alert on, not a client mistake to hide as a 400
   5. Everything else → 500, with the message hidden outside `development` (the current code also exposes it under `test`)
 - Add `app.setNotFoundHandler` that returns the RFC 7807 404 shape.
-- Add shared schema helpers in `src/shared/validation/`:
-  - `uuidParam`
+- Route Fastify's router-level errors (`FST_ERR_MAX_PARAM_LENGTH` → 414, `FST_ERR_BAD_URL` → 400) through the same handler with the `frameworkErrors` option; by default they bypass `setErrorHandler`. Found by the fuzz test.
+- Reuse a caller's `x-correlation-id` only if it matches `^[A-Za-z0-9._:-]{1,128}$`; otherwise generate one (it is echoed in a header and written to logs).
+- `createApp` records every route in `app.routeTable` (an `onRoute` hook), which the fuzz test iterates.
+- Add shared schema helpers in `src/shared/validation/schemas.ts`:
+  - `uuid(label)`, `idParams`, `consultationIdParams`
   - `isoDate` (a strict calendar date: it rejects `2026-02-31` by round-tripping the parsed date)
-  - `isoDateOrDateTime`
-  - `phone` (E.164, max 20)
+  - `isoDateTime` (date-time with `Z` or a numeric offset)
+  - `phone` (strict E.164: `+` and up to 15 digits, so at most 16 characters; fits the `VarChar(20)` column)
   - `money` (> 0, ≤ 99,999,999.99, at most 2 decimal places)
-  - `trimmedString(min, max)`
-  - `password` (8–72 bytes, because bcrypt truncates after 72)
+  - `text(min, max)` (trimmed), `email` (trimmed and lower-cased)
+  - `newPassword` (8 characters to 72 bytes, because bcrypt truncates after 72, plus strength rules) and `existingPassword` (bounded at 1024 for login)
+  - `pagination(maxLimit, defaultLimit)`
 
 | QA | Fix | Edge cases that must be tested |
 | :--- | :--- | :--- |
 | 04 | Error mapper above | Invalid body → 400 with field paths; `{bad` → 400; rate limit → 429 with `Retry-After`; empty body with JSON content-type → 400; oversized body → 413; an unknown error → 500 with the message hidden in production |
-| 27 | `uuidParam` on every `/:id` and `/:consultationId` route | `abc`, an empty segment, an uppercase UUID (accepted), a valid but missing UUID → 404 not 500 |
+| 27 | `uuidParam` on every `/:id` and `/:consultationId` route | `abc` → 400, an empty segment → 400, a > 100-char segment → 414, an uppercase UUID (accepted), a valid but missing UUID → 404 not 500 |
 | 28 | `status: z.nativeEnum(ConsultationStatus)` | Invalid value → 400; each valid value filters correctly; lowercase value → 400 |
-| 29 | `phone` helper | 20 characters (accepted), 21 → 400, letters → 400, missing (allowed) |
+| 29 | `phone` helper | 15 digits (accepted), 16 digits → 400, letters → 400, no `+` → 400, missing (allowed) |
 | 30 | `money` helper on create and update | `99999999.99` accepted, `100000000` → 400, `0.001` → 400, negative → 400 |
 | 31 | `isoDate` on bulk slots (dates only; the timezone fix is in Phase 6) | `2026-02-31` → 400, `2026-13-01` → 400, `2028-02-29` accepted (leap year), `2026-02-29` → 400 |
 | 32 (dates) | `isoDate` on search `availableDate` | Same as 31; a past date returns an empty result, not an error |
@@ -342,7 +346,11 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 
 | Change | Phase |
 | :--- | :---: |
-| Validation errors are `400` with an `errors[]` array (previously `500`) | 1 |
+| Validation errors are `400 REQUEST_VALIDATION_FAILED` with `errors[]` of `{ location, path, message, code }` (previously `500`) | 1 |
+| Unknown routes return an RFC 7807 `404 ROUTE_NOT_FOUND`; over-long path params return `414 URI_TOO_LONG` | 1 |
+| Emails are trimmed and lower-cased; phone must be E.164 (`+` and up to 15 digits); passwords over 72 bytes are rejected | 1 |
+| Stricter bounds: fee ≤ 99,999,999.99 with 2 decimals; ≤ 30 medications, each field bounded; ≤ 20 unique specialties; `durationDays` ≤ 365; empty profile update → 400 | 1 |
+| An unsafe `x-correlation-id` (not `[A-Za-z0-9._:-]{1,128}`) is replaced with a generated one | 1 |
 | `register` no longer accepts `role: ADMIN` | 2 |
 | Refresh tokens rotate: clients must store the **new** refresh token from every refresh; `POST /auth/logout` added | 2 |
 | `my-bookings` is for patients and doctors only; admins use `/admin/bookings` | 3 |
