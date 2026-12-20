@@ -78,7 +78,7 @@ export const consultationSummarySchema = consultationSchema.omit({
   clinicalNotes: true,
 });
 
-export type ConsultationDto = z.input<typeof consultationSchema>;
+export type ConsultationDto = z.output<typeof consultationSchema>;
 
 /** Loads everything `toConsultationDto` can show, and nothing it cannot. */
 export const consultationViewInclude = {

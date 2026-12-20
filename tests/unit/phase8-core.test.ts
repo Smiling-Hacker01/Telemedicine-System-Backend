@@ -4,7 +4,7 @@
  * handlers and the inline job queue.
  */
 import { describe, expect, it } from "vitest";
-import { ZodError } from "zod";
+import { ZodError, z } from "zod";
 import type { ErrorEvent } from "@sentry/node";
 import { sniffContentType } from "../../src/modules/files/magic-bytes.js";
 import { createUploadSchema } from "../../src/modules/files/files.schemas.js";
@@ -155,7 +155,8 @@ describe("upload request", () => {
 
   it("the file DTO never exposes the storage key or owner", () => {
     const now = new Date("2030-01-01T00:00:00Z");
-    const dto = fileSchema.parse(
+    const dto = z.encode(
+      fileSchema,
       toFileDto({
         id: "f",
         ownerId: "owner",

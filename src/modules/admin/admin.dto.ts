@@ -13,7 +13,7 @@ export const dashboardSchema = z.object({
     totalRevenue: decimalString,
     totalSuccessfulTransactions: z.number().int(),
   }),
-  consultationBreakdown: z.record(z.number().int()),
+  consultationBreakdown: z.record(z.string(), z.number().int()),
   /** Summaries only: no notes (the dashboard is not a clinical view). */
   recentBookings: z.array(consultationSummarySchema),
 });

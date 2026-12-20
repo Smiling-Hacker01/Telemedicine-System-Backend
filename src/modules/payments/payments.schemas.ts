@@ -25,7 +25,7 @@ const currency = z
 export const webhookEnvelopeSchema = z.object({
   event: z.string().min(1).max(64),
   eventId: providerId("eventId", 255),
-  data: z.record(z.unknown()),
+  data: z.record(z.string(), z.unknown()),
 });
 
 const target = {

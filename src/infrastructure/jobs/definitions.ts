@@ -20,7 +20,7 @@ export const JOB_PAYLOADS = {
         ],
       ),
       /** Checked against the template's own schema when rendered. */
-      vars: z.record(z.unknown()),
+      vars: z.record(z.string(), z.unknown()),
     })
     .strict(),
   "sms.send": z

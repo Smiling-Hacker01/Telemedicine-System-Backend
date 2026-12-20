@@ -4,6 +4,7 @@
  * DTO mappers and the distinct-secrets rule.
  */
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import { ConsultationStatus, Prisma, type PrismaClient } from "@prisma/client";
 import {
   consultationSchema,
@@ -289,22 +290,27 @@ describe("notes sealing (QA-39)", () => {
 describe("response schema helpers", () => {
   it("dateTime accepts a Date or an ISO string and emits a string", () => {
     const d = new Date("2026-01-01T00:00:00Z");
-    expect(dateTime.parse(d)).toBe("2026-01-01T00:00:00.000Z");
-    expect(dateTime.parse("2026-01-01T00:00:00.000Z")).toBe(
+    // Replies are encoded (handler value -> JSON), as the serializer does.
+    expect(z.encode(dateTime, d)).toBe("2026-01-01T00:00:00.000Z");
+    expect(z.encode(dateTime, "2026-01-01T00:00:00.000Z")).toBe(
       "2026-01-01T00:00:00.000Z",
     );
-    expect(dateTime.nullable().parse(null)).toBeNull();
+    expect(z.encode(dateTime.nullable(), null)).toBeNull();
+    expect(() => z.encode(dateTime, 5 as never)).toThrow();
   });
 
   it("decimalString always has two decimals", () => {
-    expect(decimalString.parse(new Prisma.Decimal("750"))).toBe("750.00");
-    expect(decimalString.parse(0)).toBe("0.00");
-    expect(decimalString.parse("12.50")).toBe("12.50");
+    expect(z.encode(decimalString, new Prisma.Decimal("750"))).toBe("750.00");
+    expect(z.encode(decimalString, new Prisma.Decimal("0.5"))).toBe("0.50");
+    expect(z.encode(decimalString, 0)).toBe("0.00");
+    expect(z.encode(decimalString, "12.50")).toBe("12.50");
+    expect(() => z.encode(decimalString, {} as never)).toThrow();
   });
 
-  it("success() strips undeclared keys", () => {
+  it("success() strips undeclared keys when a reply is encoded", () => {
     const schema = success(publicDoctorSchema.pick({ id: true }));
-    const out = schema.parse({
+    // The serializer encodes replies: stripping must hold in that direction.
+    const out = z.encode(schema, {
       success: true,
       data: { id: "x", email: "leak@example.com" },
       extra: 1,
@@ -334,7 +340,7 @@ describe("doctor DTOs (QA-14)", () => {
   };
 
   it("the public view has exactly the public keys", () => {
-    const parsed = publicDoctorSchema.parse(toPublicDoctor(doctor));
+    const parsed = z.encode(publicDoctorSchema, toPublicDoctor(doctor));
     expect(Object.keys(parsed).sort()).toEqual(
       [
         "bio",
@@ -449,7 +455,7 @@ describe("toConsultationDto", () => {
     expect(dto.payment).toBeNull();
     expect(dto.hasPrescription).toBe(true);
     expect(dto.notes).toBeNull();
-    expect(consultationSchema.parse(dto)).toMatchObject({ payment: null });
+    expect(z.encode(consultationSchema, dto)).toMatchObject({ payment: null });
   });
 
   it("a patient without a profile reads as null names", () => {

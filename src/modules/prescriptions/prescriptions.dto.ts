@@ -21,4 +21,4 @@ export const prescriptionSchema = z.object({
   createdAt: dateTime,
 });
 
-export type PrescriptionDto = z.input<typeof prescriptionSchema>;
+export type PrescriptionDto = z.output<typeof prescriptionSchema>;

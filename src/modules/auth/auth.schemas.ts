@@ -20,7 +20,7 @@ export const registerUserSchema = z.object({
   // created by the seed script or an existing admin.
   role: z
     .enum([UserRole.PATIENT, UserRole.DOCTOR], {
-      errorMap: () => ({ message: "role must be PATIENT or DOCTOR" }),
+      error: "role must be PATIENT or DOCTOR",
     })
     .default(UserRole.PATIENT),
   firstName: text(1, 100),

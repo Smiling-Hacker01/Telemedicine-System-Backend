@@ -22,7 +22,7 @@ export const fileSchema = z.object({
 export const presignedUploadSchema = z.object({
   method: z.literal("POST"),
   url: z.string(),
-  fields: z.record(z.string()),
+  fields: z.record(z.string(), z.string()),
   /** The form field the file must be sent in, after every entry of `fields`. */
   fileField: z.literal("file"),
   maxBytes: z.number().int(),
@@ -34,7 +34,7 @@ export const downloadLinkSchema = z.object({
   expiresAt: dateTime,
 });
 
-export type FileDto = z.input<typeof fileSchema>;
+export type FileDto = z.output<typeof fileSchema>;
 
 export function toFileDto(file: FileUpload): FileDto {
   return {

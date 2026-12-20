@@ -34,9 +34,9 @@ export const adminDoctorSchema = ownDoctorSchema.extend({
   email: z.string(),
 });
 
-export type PublicDoctorDto = z.input<typeof publicDoctorSchema>;
-export type OwnDoctorDto = z.input<typeof ownDoctorSchema>;
-export type AdminDoctorDto = z.input<typeof adminDoctorSchema>;
+export type PublicDoctorDto = z.output<typeof publicDoctorSchema>;
+export type OwnDoctorDto = z.output<typeof ownDoctorSchema>;
+export type AdminDoctorDto = z.output<typeof adminDoctorSchema>;
 
 /** A doctor row with as much of its user as the caller loaded. */
 export type DoctorWithUser = Doctor & {

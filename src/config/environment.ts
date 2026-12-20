@@ -225,7 +225,7 @@ export type Environment = z.infer<typeof environmentSchema>;
 function validateEnv(): Environment {
   const result = refinedEnvironmentSchema.safeParse(process.env);
   if (!result.success) {
-    const errorDetails = result.error.errors
+    const errorDetails = result.error.issues
       .map((err) => `${err.path.join(".")}: ${err.message}`)
       .join("\n");
     console.error("CRITICAL: Environment validation failure:\n" + errorDetails);
