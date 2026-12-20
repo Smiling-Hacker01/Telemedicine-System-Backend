@@ -188,6 +188,18 @@ Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
 
 **Phase exit:** the concurrency suite runs 3 times in a row without flaking, plus the booking E2E journey (book → expire → rebook; book → cancel → rebook).
 
+**As built (2026-12-20)**
+- **Lock order is slot → consultation → payment everywhere** (booking, cancellation, slot cancellation, expiry), so these paths never deadlock each other. Booking runs at Read Committed with the slot row locked `FOR UPDATE`; concurrent bookings of one slot queue on that lock. The unique `activeSlotId` stays as the database-level backstop.
+- **Availability is decided by the active booking, not the slot flag.** A slot with no active booking is bookable unless it is `CANCELLED` or `HELD` with a live `heldUntil`. Booking cancels an expired unpaid hold on that slot first (as `SYSTEM`, audited `CONSULTATION_PAYMENT_HOLD_EXPIRED`). Errors: `409 SLOT_UNAVAILABLE`, `409 DOCTOR_NOT_VERIFIED`, `400` for a past slot.
+- **Expiry job:** `expireUnpaidBookings(now, { onlyIds? })` handles each booking in its own short transaction that takes the slot lock with `SKIP LOCKED` and re-checks the booking under its own lock. **This replaces the planned `pg_try_advisory_lock` guard.** Any number of replicas can run it, and each booking is still expired exactly once (tested with two parallel runs), while a slot in use by a booking or payment is simply left for the next run. It runs every `BOOKING_MAINTENANCE_INTERVAL_SEC` (default 60, 0 disables it), never overlapping itself, and also purges expired idempotency records. A hold with no `paymentDueAt` (pre-migration rows) expires at `createdAt + PAYMENT_HOLD_MINUTES`.
+- **Cancellation** (`ConsultationLifecycleService`) sets `cancelledBy` (null for the system), the reason, `activeSlotId = NULL` and `paymentDueAt = NULL`. It frees a future `BOOKED`/`HELD` slot and moves a `SUCCESS` payment to `REFUND_PENDING`; an unpaid payment is left as it is for Phase 4. The audit records `previousStatus`, `slotFreed` and `refundPending`.
+- **Manual status changes** are a compare-and-set on the status that was read, so two parallel changes give one `200` and one `409 CONCURRENCY_CONFLICT`. An admin override `PENDING_PAYMENT → SCHEDULED` clears `paymentDueAt` and is audited as `CONSULTATION_PAYMENT_OVERRIDDEN` with the reason. State errors are `409 INVALID_STATE_TRANSITION`.
+- **Idempotency:** records are unique on `(userId, key)`. The reservation is an `INSERT … ON CONFLICT DO NOTHING`, so a replay is not logged as a database error. A global `onSend` hook stores a 2xx response or deletes the reservation on any other status. A reservation older than 60 s is treated as abandoned and taken over. Keys must be 1–255 visible ASCII characters (`400` otherwise). Payment keys are `pay_<consultationId>`. The migration drops the old, unscoped records.
+- **Database overload:** P2024 (pool timeout) and P2028 (transaction could not start, or timed out and rolled back) are retried with the serialization errors. If retries run out, the answer is `503 SERVICE_UNAVAILABLE` with `Retry-After: 1`, not `500`. Every interactive transaction now has explicit limits (`maxWait` 5 s, `timeout` 10 s; Prisma defaults are 2 s and 5 s). This was found when a coverage run on a saturated machine turned a 2 s connection wait into a `500`.
+- **Availability:** `DOCTOR_PROFILE_REQUIRED` (404) replaces `NOT_FOUND` when the caller has no doctor profile. Bulk creation returns `{ created, reactivated, skipped, slots }` and answers `409` when every window overlaps (previously `400`). Cancelling an already cancelled slot is a no-op `200`, and a slot with an active booking cannot be cancelled even if its flag is out of step. The public list shows only verified doctors' slots.
+- **Migration** `20261220090000_booking_integrity`: the backfills were checked on planted rows (an active booking gets `activeSlotId`, a cancelled one does not, and an unpaid one gets `paymentDueAt = createdAt + 15 min`). A second run updates 0 rows.
+- **Deferred:** "cancel racing a payment webhook" is Phase 4 (QA-06: the webhook must not resurrect a cancelled booking). J2 (cancel → refund → rebook) needs Phase 4 refunds; J3 (abandoned payment) is green.
+
 ---
 
 ### Phase 4: Payments and webhook
@@ -372,6 +384,12 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | `my-bookings` is for patients and doctors only; admins use `/admin/bookings` | 3 |
 | Unpaid bookings expire after `PAYMENT_HOLD_MINUTES` | 3 |
 | `PATCH /consultations/:id/status` to `CANCELLED` requires `cancellationReason` | 3 |
+| Booking conflicts are `409 SLOT_UNAVAILABLE` (was `409 CONFLICT`); new codes `DOCTOR_NOT_VERIFIED`, `INVALID_STATE_TRANSITION`, `IDEMPOTENCY_IN_PROGRESS`, `DOCTOR_PROFILE_REQUIRED`; database overload is `503 SERVICE_UNAVAILABLE` with `Retry-After` | 3 |
+| Idempotency keys are per user and must be 1–255 visible ASCII characters; a parallel duplicate gets `409 IDEMPOTENCY_IN_PROGRESS`; a failed request releases its key | 3 |
+| Bookings carry `paymentDueAt` and `activeSlotId`; a cancelled paid booking's payment is `REFUND_PENDING` (was `REFUNDED`) | 3 |
+| Doctors can no longer mark an unpaid booking `SCHEDULED`; admins can with `overrideReason` | 3 |
+| Bulk slot creation returns `{ created, reactivated, skipped, slots }` (was `{ createdCount }`), and `409` when every slot overlaps; re-creating a cancelled slot re-opens it | 3 |
+| `GET /availability` lists only verified doctors' slots; cancelling a cancelled slot returns `200` | 3 |
 | Webhook signature format `t=…,v1=…` over the raw body | 4 |
 | `payments/initiate` returns `403` (not `401`) for another user's booking | 4 |
 | Consultation and booking responses have `hasPrescription` and no `prescription` object | 5 |

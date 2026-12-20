@@ -9,11 +9,11 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | :--- | :---: | :--- | :--- | :--- |
 | 01 | 2 | phase2-auth › QA-01 | fixed | Phase 2 PR |
 | 02 | 2 | phase2-auth › QA-02 | fixed | Phase 2 PR |
-| 03 | 3 | phase3-booking › QA-03 | open | |
+| 03 | 3 | phase3-booking › QA-03 | fixed | Phase 3 PR |
 | 04 | 1 | phase1-validation › QA-04a, 04b, 04c | fixed | Phase 1 PR |
 | 05 | 4 | phase4-payments › QA-05a, 05b | open | |
 | 06 | 4 | phase4-payments › QA-06 | open | |
-| 07 | 3 | phase3-booking › QA-07 | open | |
+| 07 | 3 | phase3-booking › QA-07 | fixed | Phase 3 PR |
 | 08 | 4 | phase4-payments › QA-08 | open | |
 | 09 | 2 | phase2-auth › QA-09 | fixed | Phase 2 PR |
 | 10 | 2 | phase2-auth › QA-10a, 10b, 10c | fixed | Phase 2 PR |
@@ -21,18 +21,18 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | 12 | 2 | phase2-auth › QA-12 | fixed | Phase 2 PR |
 | 13 | 2 | phase2-auth › QA-13 | fixed | Phase 2 PR |
 | 14 | 5 | phase5-phi › QA-14a, 14b | open | |
-| 15 | 3 | phase3-booking › QA-15 | open | |
-| 16 | 3 | phase3-booking › QA-16 | open | |
-| 17 | 3 | phase3-booking › QA-17a, 17b | open | |
-| 18 | 3 | phase3-booking › QA-18 | open | |
-| 19 | 3 | phase3-booking › QA-19 | open | |
-| 20 | 3 | phase3-booking › QA-20 | open | |
+| 15 | 3 | phase3-booking › QA-15 | fixed | Phase 3 PR |
+| 16 | 3 | phase3-booking › QA-16 | fixed | Phase 3 PR |
+| 17 | 3 | phase3-booking › QA-17a, 17b | fixed | Phase 3 PR |
+| 18 | 3 | phase3-booking › QA-18 | fixed | Phase 3 PR |
+| 19 | 3 | phase3-booking › QA-19 | fixed | Phase 3 PR |
+| 20 | 3 | phase3-booking › QA-20 | fixed | Phase 3 PR |
 | 21 | 4 | phase4-payments › QA-21 | open | |
 | 22 | 4 | phase4-payments › QA-22 | open | |
 | 23 | 5 | phase5-phi › QA-23 | open | |
-| 24 | 3 | phase3-booking › QA-24 | open | |
-| 25 | 3 | phase3-booking › QA-25 (HELD slot; the race itself gets a concurrency test with the fix) | open | |
-| 26 | 3 | `it.todo` in phase7 file. Needs the error classifier that the fix introduces; a unit test lands with it | open | |
+| 24 | 3 | phase3-booking › QA-24 | fixed | Phase 3 PR |
+| 25 | 3 | phase3-booking › QA-25; race: booking-integrity › "slot cancellation racing a booking" | fixed | Phase 3 PR |
+| 26 | 3 | unit › booking-primitives › isRetryableTransactionError (QA-26) | fixed | Phase 3 PR |
 | 27 | 1 | phase1-validation › QA-27 | fixed | Phase 1 PR |
 | 28 | 1 | phase1-validation › QA-28 | fixed | Phase 1 PR |
 | 29 | 1 | phase1-validation › QA-29 | fixed | Phase 1 PR |
@@ -52,13 +52,13 @@ Status: `open`, `in progress`, `fixed` (fixed = the test is a normal `it` and pa
 | 43 | 1 | phase1-validation › QA-43a, 43b | fixed | Phase 1 PR |
 | 44 | 7 | phase7-observability › QA-44 | open | |
 | 45 | 1 | phase1-validation › QA-45a, 45b, 45c | fixed | Phase 1 PR |
-| 46 | 3 | phase3-booking › QA-46 | open | |
+| 46 | 3 | phase3-booking › QA-46 | fixed | Phase 3 PR |
 | 47 | 5, 7 | phase5-phi › QA-47a (audit); phase7 › QA-47b (seed) | open | |
 | 48 | 7 | phase7-observability › QA-48a, 48b | open | |
-| 49 | 3 | phase3-booking › QA-49 | open | |
-| 50 | 3 | phase3-booking › QA-50 | open | |
+| 49 | 3 | phase3-booking › QA-49 | fixed | Phase 3 PR |
+| 50 | 3 | phase3-booking › QA-50 | fixed | Phase 3 PR |
 | 51 | 2 | phase2-auth › QA-51a, 51b | fixed | Phase 2 PR |
 | 52 | 6 | phase6-search-admin › QA-52 | open | |
 | 53 | 6 | phase6-search-admin › QA-53 | open | |
 
-**Coverage of the register:** 52 of 53 bugs have an executable test now; QA-26 gets its test together with the fix. That's 70 regression tests in total.
+**Coverage of the register:** all 53 bugs have an executable test (QA-26 as a unit test of the error classifier, added with its fix in Phase 3). 70 regression tests in total.

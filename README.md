@@ -85,7 +85,7 @@ graph TD
 - **HTTP Framework**: Fastify v5 (Low overhead, JSON schema compilation with Ajv, native OpenAPI plugins).
 - **Primary Database**: PostgreSQL 16 (ACID compliance, row-level pessimistic locking `SELECT ... FOR UPDATE`, composite indexes).
 - **ORM / Migrations**: Prisma ORM v6 (Version-controlled migrations, declarative schema, connection pooling).
-- **Cache & Rate Limiting**: Redis 7 (In-memory token bucket, doctor search query caching, idempotency key store).
+- **Cache & Rate Limiting**: Redis 7 (In-memory token bucket, doctor search query caching, rate-limit counters, auth-state cache, single-use MFA tickets; idempotency records live in Postgres).
 - **Security & Crypto**: AES-256-GCM (field-level encryption for PHI), bcrypt (12 salt rounds), RFC 6238 TOTP (`otpauth`), HMAC-SHA256 signatures.
 - **Testing Engine**: Vitest v3 with V8 coverage (45 unit, integration, concurrency, security, and contract tests).
 - **Observability**: Prometheus (`prom-client`), Pino structured JSON logger with field redaction, `/healthz` & `/readyz` probes.
@@ -158,6 +158,8 @@ The application will start with the following endpoints:
 | `JWT_ACCESS_EXPIRY` / `JWT_REFRESH_EXPIRY` | Access token and refresh token lifetimes (refresh tokens are opaque and stored hashed) | `15m` / `7d` |
 | `AUTH_RATE_LIMIT_MAX_PER_MINUTE` | Per-IP (and per-email for login) limit on credential endpoints | `10` |
 | `AUTH_STATE_CACHE_TTL_SEC` | How long a user's active/role/token-version state is cached (0 disables) | `30` |
+| `PAYMENT_HOLD_MINUTES` | How long an unpaid booking holds its slot before it expires | `15` |
+| `BOOKING_MAINTENANCE_INTERVAL_SEC` | How often the in-process job expires unpaid bookings and purges old idempotency records (0 disables) | `60` |
 | `DATA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key (64 hex characters) | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
 | `MFA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key for TOTP secrets | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
 | `PAYMENT_WEBHOOK_SECRET` | HMAC secret for payment webhooks | Min 32 characters |
@@ -172,11 +174,11 @@ The database comprises 8 core business tables and 1 idempotency tracking table:
 2. `profiles`: Demographics, contact information, blood group.
 3. `doctors`: Medical licenses, verified status, specialties array, consultation fees, ratings.
 4. `availability_slots`: Slot start and end timestamps, status (`AVAILABLE`, `HELD`, `BOOKED`, `CANCELLED`).
-5. `consultations`: Booking reference (`AMR-YYYYMMDD-XXXX`), status lifecycle, video meeting room URL.
+5. `consultations`: Booking reference (`AMR-YYYYMMDD-XXXXXXXX`), status lifecycle, payment deadline (`paymentDueAt`), video meeting room URL. A slot keeps its full booking history; the unique `activeSlotId` allows at most one active booking per slot.
 6. `prescriptions`: Encrypted diagnosis, encrypted medications list, digital signature, immutability flag.
-7. `payments`: Transaction IDs, amounts, settlement status (`INITIATED`, `PENDING`, `SUCCESS`, `REFUNDED`).
+7. `payments`: Transaction IDs, amounts, settlement status (`INITIATED`, `PENDING`, `SUCCESS`, `FAILED`, `REFUND_PENDING`, `REFUNDED`).
 8. `audit_logs`: Regulatory audit trail capturing actor, action, resource, outcome, and correlation ID.
-9. `idempotency_records`: Request payload hashes and cached response bodies with 24-hour expiration.
+9. `idempotency_records`: Per-user `Idempotency-Key` reservations and stored responses (24-hour retention).
 
 ### Seeded Demo Accounts (Password for all: `AmrutamSecure2026!`)
 - **System Administrator**: `admin@amrutam.co.in`
@@ -193,9 +195,9 @@ The database comprises 8 core business tables and 1 idempotency tracking table:
 | :--- | :--- | :--- |
 | `/api/v1/auth` | Register (patient or doctor), login, refresh (rotating), logout, logout-all, MFA setup → verify (returns recovery codes), MFA login, recovery login, MFA disable. | Lockout after 5 failed attempts (password or MFA); RFC 6238 TOTP; 10 single-use hashed recovery codes; single-use MFA tickets; refresh-token reuse detection; admins must use MFA. |
 | `/api/v1/doctors` | Profile creation, update, public lookup, admin verification (`PATCH /:id/verify`). | RBAC (`DOCTOR`, `ADMIN`). |
-| `/api/v1/availability` | Single slot creation, bulk slot generator, overlap rejection, slot cancellation. | Conflict check preventing overlapping intervals. |
-| `/api/v1/bookings` | Atomic booking creation, patient/doctor booking history, cancellation. | **Pessimistic row locking (`SELECT ... FOR UPDATE`)**; `Idempotency-Key` replay. |
-| `/api/v1/consultations`| Lifecycle transitions (`SCHEDULED` -> `IN_PROGRESS` -> `COMPLETED`). | Strict state machine rejecting invalid skips or modifications after completion. |
+| `/api/v1/availability` | Single slot creation, bulk slot generator (re-opens cancelled slots), slot cancellation; the public list shows verified doctors only. | Per-doctor advisory lock makes the overlap check and insert atomic; a booked or held slot cannot be withdrawn. |
+| `/api/v1/bookings` | Booking (verified doctors only), patient and doctor booking history, cancellation and rebooking; unpaid bookings expire after `PAYMENT_HOLD_MINUTES`. | **Slot row lock (`SELECT ... FOR UPDATE`) plus a unique active-booking index**; retries on serialization errors; per-user `Idempotency-Key` reserved before the request runs and replayed after. |
+| `/api/v1/consultations`| Lifecycle transitions (`SCHEDULED` -> `IN_PROGRESS` -> `COMPLETED`, `NO_SHOW`, `CANCELLED` with a reason). | One state machine; only the payment (or an audited admin override) confirms a booking; concurrent changes get `409`. |
 | `/api/v1/prescriptions`| Prescription issuance, consultation prescription retrieval. | **AES-256-GCM encrypted PHI**; doctor HMAC digital signature; BOLA access control. |
 | `/api/v1/payments` | Payment intent initiation, webhook listener (`/payments/webhook`). | **HMAC-SHA256 signature verification**; duplicate webhook idempotency; refund trigger. |
 | `/api/v1/search` | Search verified doctors by specialty, rating, fee range, and available date. | Redis caching with 60s TTL; bounded query pagination. |
