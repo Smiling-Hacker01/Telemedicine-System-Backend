@@ -11,6 +11,13 @@ if (nodeEnv === "test") {
   dotenv.config({ path: path.resolve(process.cwd(), ".env") });
 }
 
+/** `true`/`false` from the environment (z.coerce.boolean would read "false" as true). */
+const flag = (fallback: boolean) =>
+  z
+    .enum(["true", "false"])
+    .default(fallback ? "true" : "false")
+    .transform((v) => v === "true");
+
 /** A duration like `30s`, `15m`, `12h` or `7d`. */
 const duration = z
   .string()
@@ -118,6 +125,55 @@ const environmentSchema = z.object({
 
   // CORS
   CORS_ORIGIN: z.string().default("*"),
+
+  // Background jobs (BullMQ, run by src/worker.ts)
+  JOB_CONCURRENCY: z.coerce.number().int().min(1).max(100).default(5),
+  // Attempts before a job is moved to the dead-letter queue.
+  JOB_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
+
+  // Email (SMTP; Mailpit in development)
+  SMTP_HOST: z.string().min(1).default("localhost"),
+  SMTP_PORT: z.coerce.number().int().min(1).max(65_535).default(1025),
+  // true: TLS from the first byte (port 465). false: STARTTLS when offered.
+  SMTP_SECURE: flag(false),
+  SMTP_USER: z.string().min(1).optional(),
+  SMTP_PASSWORD: z.string().min(1).optional(),
+  MAIL_FROM: z.string().min(3).default("Amrutam <no-reply@amrutam.local>"),
+
+  // SMS. Only the development adapter (a Redis outbox) exists until a
+  // provider account is set up.
+  SMS_PROVIDER: z.enum(["dev"]).default("dev"),
+  SMS_RATE_LIMIT_PER_HOUR: z.coerce.number().int().min(1).max(100).default(5),
+
+  // Object storage (S3 or any S3-compatible store; SeaweedFS in development)
+  S3_ENDPOINT: z.string().url().optional(),
+  // The endpoint browsers use, when it differs from S3_ENDPOINT (e.g. a
+  // container hostname inside Docker). Presigned URLs are built for it.
+  S3_PUBLIC_ENDPOINT: z.string().url().optional(),
+  S3_REGION: z.string().min(1).default("ap-south-1"),
+  S3_BUCKET: z.string().min(3).max(63).default("amrutam-files"),
+  S3_ACCESS_KEY_ID: z.string().min(1),
+  S3_SECRET_ACCESS_KEY: z.string().min(1),
+  S3_FORCE_PATH_STYLE: flag(false),
+  // Lifetimes of presigned upload and download URLs.
+  FILE_UPLOAD_URL_TTL_SEC: z.coerce
+    .number()
+    .int()
+    .min(30)
+    .max(3600)
+    .default(300),
+  FILE_DOWNLOAD_URL_TTL_SEC: z.coerce
+    .number()
+    .int()
+    .min(30)
+    .max(3600)
+    .default(300),
+  // An upload not completed within this time is deleted by the worker.
+  FILE_PENDING_TTL_MIN: z.coerce.number().int().min(5).max(1440).default(60),
+
+  // Error tracking (Sentry). Off unless a DSN is set.
+  SENTRY_DSN: z.string().url().optional(),
+  SENTRY_ENVIRONMENT: z.string().min(1).optional(),
 
   // Observability
   // Bearer token Prometheus must send to GET /metrics. Unset: /metrics is

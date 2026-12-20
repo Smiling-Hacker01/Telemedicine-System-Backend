@@ -1,5 +1,6 @@
 import { Prisma, SlotStatus } from "@prisma/client";
 import { prisma } from "../../config/database.js";
+import { SNAPSHOT_READ } from "../../shared/db/snapshot.js";
 import { env } from "../../config/environment.js";
 import { getRedisClient } from "../../config/redis.js";
 import { logger } from "../../config/logger.js";
@@ -126,17 +127,21 @@ export class SearchService {
             ? { experienceYears: "desc" }
             : { rating: "desc" };
 
-    const [doctors, total] = await Promise.all([
-      prisma.doctor.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: [primary, { id: "asc" }],
-        // Only what the public card shows: no email or personal fields (QA-32).
-        include: { user: publicDoctorUserSelect },
-      }),
-      prisma.doctor.count({ where }),
-    ]);
+    // One snapshot: see SNAPSHOT_READ.
+    const [doctors, total] = await prisma.$transaction(
+      [
+        prisma.doctor.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: [primary, { id: "asc" }],
+          // Only what the public card shows: no email or personal fields (QA-32).
+          include: { user: publicDoctorUserSelect },
+        }),
+        prisma.doctor.count({ where }),
+      ],
+      SNAPSHOT_READ,
+    );
 
     // The cache holds the public view only, never raw rows.
     const result: DoctorSearchResult = {

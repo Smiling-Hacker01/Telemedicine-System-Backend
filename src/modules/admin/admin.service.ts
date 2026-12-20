@@ -5,6 +5,7 @@ import {
   UserRole,
 } from "@prisma/client";
 import { prisma } from "../../config/database.js";
+import { SNAPSHOT_READ } from "../../shared/db/snapshot.js";
 import { consultationViewInclude } from "../consultations/consultations.dto.js";
 import { doctorWithUserInclude } from "../doctors/doctors.repository.js";
 import type {
@@ -12,6 +13,11 @@ import type {
   AdminDoctorsQueryInput,
   AuditQueryInput,
 } from "./admin.schemas.js";
+
+/** Revenue as a 2-dp string; no successful payments is "0.00" (QA-52). */
+export function formatRevenue(sum: Prisma.Decimal | null): string {
+  return (sum ?? new Prisma.Decimal(0)).toFixed(2);
+}
 
 function pageMeta(page: number, limit: number, total: number) {
   return { page, limit, total, totalPages: Math.ceil(total / limit) };
@@ -46,36 +52,41 @@ export class AdminService {
       consultationsByStatus,
       totalRevenueResult,
       recentBookings,
-    ] = await Promise.all([
-      // 1. Total patients
-      prisma.user.count({ where: { role: UserRole.PATIENT } }),
+    ] = await prisma.$transaction(
+      // One snapshot, so the figures agree with each other (SNAPSHOT_READ).
+      (tx) =>
+        Promise.all([
+          // 1. Total patients
+          tx.user.count({ where: { role: UserRole.PATIENT } }),
 
-      // 2. Total doctors
-      prisma.doctor.count(),
+          // 2. Total doctors
+          tx.doctor.count(),
 
-      // 3. Verified doctors
-      prisma.doctor.count({ where: { isVerified: true } }),
+          // 3. Verified doctors
+          tx.doctor.count({ where: { isVerified: true } }),
 
-      // 4. Consultation breakdown by status
-      prisma.consultation.groupBy({
-        by: ["status"],
-        _count: { _all: true },
-      }),
+          // 4. Consultation breakdown by status
+          tx.consultation.groupBy({
+            by: ["status"],
+            _count: { _all: true },
+          }),
 
-      // 5. Total revenue (sum of successful payments)
-      prisma.payment.aggregate({
-        where: { status: PaymentStatus.SUCCESS },
-        _sum: { amount: true },
-        _count: { _all: true },
-      }),
+          // 5. Total revenue (sum of successful payments)
+          tx.payment.aggregate({
+            where: { status: PaymentStatus.SUCCESS },
+            _sum: { amount: true },
+            _count: { _all: true },
+          }),
 
-      // 6. Recent bookings
-      prisma.consultation.findMany({
-        take: 10,
-        orderBy: [{ createdAt: "desc" }, { id: "asc" }],
-        include: adminBookingInclude,
-      }),
-    ]);
+          // 6. Recent bookings
+          tx.consultation.findMany({
+            take: 10,
+            orderBy: [{ createdAt: "desc" }, { id: "asc" }],
+            include: adminBookingInclude,
+          }),
+        ]),
+      SNAPSHOT_READ,
+    );
 
     // Aggregate status counts
     const statusCounts: Record<string, number> = {
@@ -107,9 +118,7 @@ export class AdminService {
         totalConsultations,
         completionRate,
         // Always a 2-dp string, "0.00" when nothing has been paid (QA-52).
-        totalRevenue: (
-          totalRevenueResult._sum.amount ?? new Prisma.Decimal(0)
-        ).toFixed(2),
+        totalRevenue: formatRevenue(totalRevenueResult._sum.amount),
         totalSuccessfulTransactions: totalRevenueResult._count._all,
       },
       consultationBreakdown: statusCounts,
@@ -134,29 +143,32 @@ export class AdminService {
       actorId: filters.actorId,
     };
 
-    const [logs, total] = await Promise.all([
-      prisma.auditLog.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: [{ timestamp: "desc" }, { id: "asc" }],
-        include: {
-          user: {
-            select: {
-              email: true,
-              role: true,
-              profile: {
-                select: {
-                  firstName: true,
-                  lastName: true,
+    const [logs, total] = await prisma.$transaction(
+      [
+        prisma.auditLog.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: [{ timestamp: "desc" }, { id: "asc" }],
+          include: {
+            user: {
+              select: {
+                email: true,
+                role: true,
+                profile: {
+                  select: {
+                    firstName: true,
+                    lastName: true,
+                  },
                 },
               },
             },
           },
-        },
-      }),
-      prisma.auditLog.count({ where }),
-    ]);
+        }),
+        prisma.auditLog.count({ where }),
+      ],
+      SNAPSHOT_READ,
+    );
 
     return { logs, meta: pageMeta(page, limit, total) };
   }
@@ -181,16 +193,19 @@ export class AdminService {
           }
         : {}),
     };
-    const [doctors, total] = await Promise.all([
-      prisma.doctor.findMany({
-        where,
-        skip: (page - 1) * limit,
-        take: limit,
-        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-        include: doctorWithUserInclude,
-      }),
-      prisma.doctor.count({ where }),
-    ]);
+    const [doctors, total] = await prisma.$transaction(
+      [
+        prisma.doctor.findMany({
+          where,
+          skip: (page - 1) * limit,
+          take: limit,
+          orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+          include: doctorWithUserInclude,
+        }),
+        prisma.doctor.count({ where }),
+      ],
+      SNAPSHOT_READ,
+    );
     return { doctors, meta: pageMeta(page, limit, total) };
   }
 
@@ -203,16 +218,19 @@ export class AdminService {
       patientId: filters.patientId,
       scheduledStartTime: timeRange(filters.from, filters.to),
     };
-    const [bookings, total] = await Promise.all([
-      prisma.consultation.findMany({
-        where,
-        skip: (page - 1) * limit,
-        take: limit,
-        orderBy: [{ scheduledStartTime: "desc" }, { id: "asc" }],
-        include: adminBookingInclude,
-      }),
-      prisma.consultation.count({ where }),
-    ]);
+    const [bookings, total] = await prisma.$transaction(
+      [
+        prisma.consultation.findMany({
+          where,
+          skip: (page - 1) * limit,
+          take: limit,
+          orderBy: [{ scheduledStartTime: "desc" }, { id: "asc" }],
+          include: adminBookingInclude,
+        }),
+        prisma.consultation.count({ where }),
+      ],
+      SNAPSHOT_READ,
+    );
     return { bookings, meta: pageMeta(page, limit, total) };
   }
 }

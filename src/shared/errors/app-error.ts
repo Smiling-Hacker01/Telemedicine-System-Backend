@@ -177,3 +177,24 @@ export class ConsultationNotesLockedError extends AppError {
     super(409, "CONSULTATION_NOTES_LOCKED", message);
   }
 }
+
+/** The upload URL was used, but no bytes have arrived yet (Phase 8). */
+export class UploadIncompleteError extends AppError {
+  constructor(message = "The file has not been uploaded yet") {
+    super(409, "UPLOAD_INCOMPLETE", message);
+  }
+}
+
+/** The uploaded bytes failed the type or size checks and were deleted. */
+export class FileRejectedError extends AppError {
+  constructor(message: string) {
+    super(422, "FILE_REJECTED", message);
+  }
+}
+
+/** The file exists but is not (or no longer) usable in its current state. */
+export class FileStateError extends AppError {
+  constructor(message: string) {
+    super(409, "FILE_NOT_AVAILABLE", message);
+  }
+}

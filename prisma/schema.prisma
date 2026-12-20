@@ -57,6 +57,18 @@ enum AuditOutcome {
   FAILURE
 }
 
+/// Lifecycle of an uploaded file (Phase 8).
+enum FileStatus {
+  /// Upload URL issued; the bytes may or may not have arrived.
+  PENDING
+  /// Bytes checked (size and magic bytes) and usable.
+  READY
+  /// Bytes failed the checks; the object was deleted.
+  REJECTED
+  /// Never completed in time; the object (if any) was deleted.
+  EXPIRED
+}
+
 model User {
   id                  String    @id @default(uuid()) @db.Uuid
   email               String    @unique @db.VarChar(255)
@@ -84,6 +96,7 @@ model User {
   auditLogs          AuditLog[]          @relation("UserAuditLogs")
   refreshTokens      RefreshToken[]
   idempotencyRecords IdempotencyRecord[]
+  fileUploads        FileUpload[]
 
   @@index([email])
   @@index([role])
@@ -334,4 +347,34 @@ model PaymentWebhookEvent {
 
   @@index([paymentId])
   @@map("payment_webhook_events")
+}
+
+/// A file in object storage. The bucket is private: the owner (or an admin)
+/// gets short-lived presigned URLs, and only after the bytes were checked.
+model FileUpload {
+  id              String     @id @default(uuid()) @db.Uuid
+  ownerId         String     @db.Uuid
+  /// What the file is for; decides allowed types and size (files.purposes.ts).
+  purpose         String     @db.VarChar(64)
+  /// Unguessable: <purpose>/<uuid>. Never derived from the filename.
+  objectKey       String     @unique @db.VarChar(255)
+  /// The client's filename, sanitised, used only for Content-Disposition.
+  filename        String     @db.VarChar(255)
+  /// The type the client declared and the upload policy enforced.
+  contentType     String     @db.VarChar(100)
+  maxBytes        Int
+  sizeBytes       Int?
+  status          FileStatus @default(PENDING)
+  rejectionReason String?    @db.VarChar(255)
+  /// A PENDING upload not completed by then is deleted by the worker.
+  expiresAt       DateTime   @db.Timestamptz(6)
+  completedAt     DateTime?  @db.Timestamptz(6)
+  createdAt       DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime   @updatedAt @db.Timestamptz(6)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([ownerId, createdAt])
+  @@index([status, expiresAt])
+  @@map("file_uploads")
 }

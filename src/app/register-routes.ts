@@ -7,6 +7,7 @@ import { consultationsRoutes } from "../modules/consultations/consultations.rout
 import { prescriptionsRoutes } from "../modules/prescriptions/prescriptions.routes.js";
 import { paymentsRoutes } from "../modules/payments/payments.routes.js";
 import { searchRoutes } from "../modules/search/search.routes.js";
+import { filesRoutes } from "../modules/files/files.routes.js";
 import { adminRoutes } from "../modules/admin/admin.routes.js";
 import { registerHealthAndMetricsRoutes } from "../infrastructure/observability/health.js";
 
@@ -25,6 +26,7 @@ export async function registerRoutes(app: FastifyInstance) {
       await v1.register(prescriptionsRoutes, { prefix: "/prescriptions" });
       await v1.register(paymentsRoutes, { prefix: "/payments" });
       await v1.register(searchRoutes, { prefix: "/search" });
+      await v1.register(filesRoutes, { prefix: "/files" });
       await v1.register(adminRoutes, { prefix: "/admin" });
     },
     { prefix: "/api/v1" },

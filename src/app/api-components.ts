@@ -29,6 +29,11 @@ import {
 import { prescriptionSchema } from "../modules/prescriptions/prescriptions.dto.js";
 import { auditLogSchema, dashboardSchema } from "../modules/admin/admin.dto.js";
 import {
+  downloadLinkSchema,
+  fileSchema,
+  presignedUploadSchema,
+} from "../modules/files/files.dto.js";
+import {
   meSchema,
   sessionUserSchema,
   tokensSchema,
@@ -54,4 +59,7 @@ export const apiComponentSchemas: Record<string, ZodTypeAny> = {
   SessionUser: sessionUserSchema,
   Tokens: tokensSchema,
   Me: meSchema,
+  File: fileSchema,
+  PresignedUpload: presignedUploadSchema,
+  DownloadLink: downloadLinkSchema,
 };

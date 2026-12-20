@@ -99,31 +99,3 @@ export async function runBookingMaintenance(
   }
   return { expired, skipped, purgedIdempotencyRecords };
 }
-
-/**
- * Runs maintenance every `intervalSec` seconds (0 disables it). Runs never
- * overlap. Returns a stop function that waits for a run in progress.
- */
-export function startBookingMaintenance(
-  intervalSec = env.BOOKING_MAINTENANCE_INTERVAL_SEC,
-): () => Promise<void> {
-  if (intervalSec <= 0) {
-    logger.info("Booking maintenance disabled (interval 0)");
-    return async () => {};
-  }
-  let current: Promise<unknown> | null = null;
-  const tick = () => {
-    if (current) return;
-    current = runBookingMaintenance()
-      .catch((err) => logger.error({ err }, "Booking maintenance failed"))
-      .finally(() => {
-        current = null;
-      });
-  };
-  const timer = setInterval(tick, intervalSec * 1000);
-  timer.unref();
-  return async () => {
-    clearInterval(timer);
-    if (current) await current;
-  };
-}

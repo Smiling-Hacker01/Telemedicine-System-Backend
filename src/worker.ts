@@ -1,0 +1,93 @@
+/**
+ * The background worker process (Phase 8): runs queued jobs (email, SMS)
+ * and the recurring ones (booking maintenance, expired-upload cleanup).
+ * Start one or more next to the API: `node dist/worker.js`.
+ */
+import {
+  initSentry,
+  captureError,
+  flushSentry,
+} from "./infrastructure/observability/sentry.js";
+import { env } from "./config/environment.js";
+import { logger } from "./config/logger.js";
+import { prisma } from "./config/database.js";
+import { closeRedis } from "./config/redis.js";
+import { SmtpMailer } from "./infrastructure/email/mailer.js";
+import { createSmsSender } from "./infrastructure/sms/sms-sender.js";
+import {
+  getObjectStorage,
+  prepareDevStorage,
+} from "./infrastructure/storage/object-storage.js";
+import { createJobHandlers } from "./infrastructure/jobs/handlers.js";
+import {
+  BullMqJobQueue,
+  bullPrefix,
+  createBullConnection,
+} from "./infrastructure/jobs/job-queue.js";
+import {
+  scheduleRecurringJobs,
+  startJobWorker,
+} from "./infrastructure/jobs/job-worker.js";
+import { runBookingMaintenance } from "./modules/bookings/booking-maintenance.js";
+import { filesService } from "./modules/files/files.service.js";
+
+async function main() {
+  initSentry();
+  await prepareDevStorage();
+  const mailer = new SmtpMailer();
+  const handlers = createJobHandlers({
+    mailer,
+    sms: createSmsSender(),
+    runBookingMaintenance: () => runBookingMaintenance(),
+    cleanupExpiredUploads: () => filesService.cleanupExpiredUploads(),
+  });
+
+  const queue = new BullMqJobQueue();
+  await scheduleRecurringJobs(queue.queue, {
+    bookingMaintenanceSec: env.BOOKING_MAINTENANCE_INTERVAL_SEC,
+  });
+
+  const connection = createBullConnection("worker");
+  const worker = startJobWorker({
+    connection,
+    prefix: bullPrefix(),
+    handlers,
+    concurrency: env.JOB_CONCURRENCY,
+    onDeadLetter: (dead) =>
+      captureError(dead.error, {
+        job: dead.name,
+        jobId: dead.id,
+      }),
+  });
+  logger.info({ concurrency: env.JOB_CONCURRENCY }, "Job worker started");
+
+  let stopping = false;
+  const shutdown = async (signal: string) => {
+    if (stopping) return;
+    stopping = true;
+    logger.info(`Received ${signal}. Finishing running jobs...`);
+    try {
+      // Waits for jobs in progress; nothing new is picked up.
+      await worker.close();
+      await connection.quit().catch(() => connection.disconnect());
+      await queue.close();
+      mailer.close();
+      getObjectStorage().destroy();
+      await prisma.$disconnect();
+      await closeRedis();
+      await flushSentry();
+      logger.info("Worker shut down cleanly");
+      process.exit(0);
+    } catch (err) {
+      logger.error({ err }, "Error during worker shutdown");
+      process.exit(1);
+    }
+  };
+  process.on("SIGTERM", () => void shutdown("SIGTERM"));
+  process.on("SIGINT", () => void shutdown("SIGINT"));
+}
+
+main().catch((err) => {
+  logger.fatal({ err }, "Job worker failed to start");
+  process.exit(1);
+});
