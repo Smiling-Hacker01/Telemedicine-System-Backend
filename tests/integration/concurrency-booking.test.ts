@@ -2,7 +2,7 @@ import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { UserRole, SlotStatus, ConsultationType } from "@prisma/client";
 import { prisma } from "../../src/config/database.js";
 import { bookingsRepository } from "../../src/modules/bookings/bookings.repository.js";
-import { ConflictError } from "../../src/shared/errors/app-error.js";
+import { SlotUnavailableError } from "../../src/shared/errors/app-error.js";
 
 describe("Concurrency & Race-Condition Safe Booking", () => {
   let doctorId: string;
@@ -92,18 +92,11 @@ describe("Concurrency & Race-Condition Safe Booking", () => {
     expect(successfulBookings).toHaveLength(1);
     expect(failedBookings).toHaveLength(9);
 
-    // Verify all 9 rejections were concurrency conflicts (ConflictError or DB Serialization/Write conflict)
+    // Every loser is told the slot is taken: no serialization errors and no
+    // retry exhaustion leak out (QA-26).
     for (const failure of failedBookings) {
-      if (failure.status === "rejected") {
-        const error = failure.reason;
-        const isConflict =
-          error instanceof ConflictError ||
-          error?.name === "ConflictError" ||
-          error?.code === "P2034" || // Prisma write conflict
-          error?.message?.includes("conflict") ||
-          error?.message?.includes("already");
-        expect(isConflict).toBe(true);
-      }
+      const reason = (failure as PromiseRejectedResult).reason;
+      expect(reason, String(reason)).toBeInstanceOf(SlotUnavailableError);
     }
 
     // Verify database state: exactly 1 consultation is linked to this slot

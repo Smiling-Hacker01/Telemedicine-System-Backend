@@ -11,6 +11,7 @@ import {
   totpFor,
   uniqueTag,
 } from "../helpers/index.js";
+import { expireUnpaidBookings } from "../../src/modules/bookings/booking-maintenance.js";
 
 describe("E2E journeys", () => {
   let app: FastifyInstance;
@@ -43,9 +44,71 @@ describe("E2E journeys", () => {
   it.todo(
     "J2 cancel and rebook: book → pay → cancel → refund pending → refund processed → second patient books the same slot",
   );
-  it.todo(
-    "J3 abandoned payment: book → no payment → hold expires (fake clock) → slot free → rebook",
-  );
+  it("J3 abandoned payment: book → no payment → hold expires (fake clock) → slot free → rebook", async () => {
+    // Doctor verification is an admin step (J4, Phase 6); start from a verified doctor.
+    const { doctor } = await data.createDoctor();
+    const slot = await data.createSlot({ doctorId: doctor.id });
+    const register = async (tag: string) => {
+      const res = await call("POST", "/auth/register", {
+        payload: {
+          email: `j3.${tag}.${uniqueTag()}@test.amrutam.local`,
+          password: "J3-Journey-Pass1",
+          firstName: "Jay",
+          lastName: "Three",
+        },
+      });
+      expect(res.statusCode).toBe(201);
+      data.trackUser(res.json().data.user.id);
+      return res.json().data.tokens.accessToken as string;
+    };
+    const first = await register("a");
+    const second = await register("b");
+
+    // Patient A books and walks away without paying.
+    const booked = await call("POST", "/bookings", {
+      token: first,
+      payload: { slotId: slot.id, consultationType: "VIDEO" },
+    });
+    expect(booked.statusCode).toBe(201);
+    const { id, paymentDueAt } = booked.json().data.consultation;
+    expect(paymentDueAt).toBeTruthy();
+
+    // While the hold lasts, the slot is taken.
+    const early = await call("POST", "/bookings", {
+      token: second,
+      payload: { slotId: slot.id, consultationType: "VIDEO" },
+    });
+    expect(early.json().errorCode).toBe("SLOT_UNAVAILABLE");
+
+    // Fake clock: run the expiry job as of one second after the hold ends.
+    // Only this booking is in scope, so other test files are unaffected.
+    const due = new Date(paymentDueAt).getTime();
+    const { expired } = await expireUnpaidBookings(new Date(due + 1000), {
+      onlyIds: [id],
+    });
+    expect(expired).toBe(1);
+
+    const seen = await call("GET", `/bookings/${id}`, { token: first });
+    expect(seen.json().data.consultation).toMatchObject({
+      status: "CANCELLED",
+      cancellationReason: "Payment was not completed in time",
+      cancelledBy: null,
+    });
+    const open = await call(
+      "GET",
+      `/availability?doctorId=${doctor.id}&status=AVAILABLE`,
+    );
+    expect(open.json().data.slots.map((s: { id: string }) => s.id)).toContain(
+      slot.id,
+    );
+
+    // Patient B can now book it.
+    const rebooked = await call("POST", "/bookings", {
+      token: second,
+      payload: { slotId: slot.id, consultationType: "VIDEO" },
+    });
+    expect(rebooked.statusCode).toBe(201);
+  });
   it.todo(
     "J4 doctor onboarding: register → verify email → profile → submit credentials → admin approves → badge → visible in search",
   );

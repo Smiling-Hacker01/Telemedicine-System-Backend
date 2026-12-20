@@ -44,6 +44,12 @@ describe("Doctor Availability & Consultation Workflows", () => {
       },
     });
     doctorId = profRes.json().data.doctor.id;
+    // Self-registered doctors start unverified and cannot take bookings
+    // (QA-15); stand in for the admin verification step.
+    await prisma.doctor.update({
+      where: { id: doctorId },
+      data: { isVerified: true },
+    });
 
     // 2. Patient Registration
     const patRes = await app.inject({
@@ -133,7 +139,7 @@ describe("Doctor Availability & Consultation Workflows", () => {
     });
 
     expect(res.statusCode).toBe(201);
-    expect(res.json().data.createdCount).toBeGreaterThan(0);
+    expect(res.json().data.created).toBeGreaterThan(0);
   });
 
   it("Patient & Doctor: Consultation booking, lifecycle progression, and cancellation", async () => {

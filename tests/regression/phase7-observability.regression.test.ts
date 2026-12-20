@@ -1,7 +1,7 @@
 /**
  * Phase 7 regression tests: observability, API docs & tooling.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect } from "vitest";
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
 import path from "node:path";
@@ -91,9 +91,5 @@ describe("Phase 7 — observability, docs & tooling", () => {
       }
     },
     180_000,
-  );
-
-  it.todo(
-    "QA-26: booking retries Prisma P2034 / 40001 / 40P01 by error code (unit test of the error classifier, added with the fix in Phase 3)",
   );
 });

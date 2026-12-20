@@ -157,10 +157,14 @@ export class TestData {
     status?: ConsultationStatus;
     paymentStatus?: PaymentStatus;
     notes?: string;
+    /** Defaults to null, i.e. createdAt + PAYMENT_HOLD_MINUTES. */
+    paymentDueAt?: Date;
   }): Promise<{ consultation: Consultation; payment: Payment }> {
+    const status = opts.status ?? ConsultationStatus.PENDING_PAYMENT;
+    const active = status !== ConsultationStatus.CANCELLED;
     await prisma.availabilitySlot.update({
       where: { id: opts.slot.id },
-      data: { status: SlotStatus.BOOKED },
+      data: { status: active ? SlotStatus.BOOKED : opts.slot.status },
     });
     const consultation = await prisma.consultation.create({
       data: {
@@ -168,7 +172,9 @@ export class TestData {
         patientId: opts.patientId,
         doctorId: opts.doctor.id,
         slotId: opts.slot.id,
-        status: opts.status ?? ConsultationStatus.PENDING_PAYMENT,
+        activeSlotId: active ? opts.slot.id : null,
+        paymentDueAt: opts.paymentDueAt,
+        status,
         consultationType: ConsultationType.VIDEO,
         scheduledStartTime: opts.slot.startTime,
         scheduledEndTime: opts.slot.endTime,
