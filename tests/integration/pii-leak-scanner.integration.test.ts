@@ -1,0 +1,286 @@
+/**
+ * Phase 5 exit gate: the PII/PHI leak scanner.
+ *
+ * Calls every GET route of the API as every kind of caller and checks each
+ * successful reply against what that caller may see:
+ *  - no ciphertext (`iv:authTag:ciphertext`) ever leaves the server;
+ *  - secrets (password hashes, MFA secrets, raw signatures) never appear;
+ *  - personal data (email, phone, address, date of birth, emergency contact,
+ *    blood group) appears only on the caller's own account, and the account
+ *    email additionally to an administrator;
+ *  - prescription content appears only on the prescription route, and notes
+ *    only on consultation views, to that consultation's parties and admins.
+ * The check is by key *and* by value, so a renamed field cannot slip past.
+ * A GET route without an entry below fails the test: new routes must be
+ * added here before they ship.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { FastifyInstance } from "fastify";
+import { ConsultationStatus, type User } from "@prisma/client";
+import { prisma } from "../../src/config/database.js";
+import {
+  authHeader,
+  buildTestApp,
+  CIPHERTEXT_PATTERN,
+  collectKeys,
+  TestData,
+  uniqueTag,
+} from "../helpers/index.js";
+
+type Role = "anonymous" | "patient" | "otherPatient" | "doctor" | "admin";
+const ROLES: Role[] = [
+  "anonymous",
+  "patient",
+  "otherPatient",
+  "doctor",
+  "admin",
+];
+
+const SECRET_KEYS = [
+  "passwordHash",
+  "mfaSecret",
+  "mfaPendingSecret",
+  "mfaRecoveryCodes",
+  "digitalSignature",
+  "tokenVersion",
+];
+const PERSONAL_KEYS = [
+  "email",
+  "phone",
+  "address",
+  "dateOfBirth",
+  "emergencyContact",
+  "bloodGroup",
+];
+
+describe("PII/PHI leak scanner (Phase 5 exit)", () => {
+  let app: FastifyInstance;
+  const data = new TestData();
+  const tag = uniqueTag();
+
+  const users = {} as Record<Exclude<Role, "anonymous">, User>;
+  let doctorId: string;
+  let unverifiedDoctorId: string;
+  let consultationId: string;
+  let specialty: string;
+
+  const PHI = {
+    diagnosis: `Diagnosis-${tag}`,
+    advice: `Advice-${tag}`,
+    notes: `BookingNote-${tag}`,
+    clinicalNotes: `ClinicalNote-${tag}`,
+  };
+  const personal = {
+    phone: `+91-90${tag.slice(0, 8).replace(/\D/g, "7").padEnd(8, "7")}`,
+    address: `42 Leak Lane ${tag}`,
+    emergencyContact: `EC-${tag}`,
+  };
+
+  beforeAll(async () => {
+    app = await buildTestApp();
+    specialty = `Scan${tag}`;
+
+    users.patient = await data.createPatient({
+      email: `scan.patient.${tag}@test.amrutam.local`,
+    });
+    await prisma.profile.update({
+      where: { userId: users.patient.id },
+      data: {
+        phone: personal.phone,
+        address: personal.address,
+        emergencyContact: personal.emergencyContact,
+        bloodGroup: "O+",
+        dateOfBirth: new Date("1990-01-01"),
+      },
+    });
+    users.otherPatient = await data.createPatient();
+    const verified = await data.createDoctor({ specialties: [specialty] });
+    users.doctor = verified.user;
+    doctorId = verified.doctor.id;
+    unverifiedDoctorId = (await data.createDoctor({ verified: false })).doctor
+      .id;
+    users.admin = await data.createAdmin();
+
+    const slot = await data.createSlot({ doctorId });
+    await data.createSlot({ doctorId }); // an open slot for the public list
+    const { consultation } = await data.createBooking({
+      patientId: users.patient.id,
+      doctor: verified.doctor,
+      slot,
+      status: ConsultationStatus.IN_PROGRESS,
+      notes: PHI.notes,
+      clinicalNotes: PHI.clinicalNotes,
+    });
+    consultationId = consultation.id;
+
+    const issued = await app.inject({
+      method: "POST",
+      url: "/api/v1/prescriptions/",
+      headers: authHeader(users.doctor),
+      payload: {
+        consultationId,
+        diagnosis: PHI.diagnosis,
+        medications: [
+          {
+            name: "Ashwagandha",
+            dosage: "1 tab",
+            frequency: "Daily",
+            durationDays: 7,
+          },
+        ],
+        advice: PHI.advice,
+      },
+    });
+    expect(issued.statusCode).toBe(201);
+  });
+
+  afterAll(async () => {
+    await data.cleanup();
+    await app.close();
+  });
+
+  /** Concrete URL for each GET route pattern. */
+  const urlFor: Record<string, () => string> = {
+    "/api/v1/auth/me": () => "/api/v1/auth/me",
+    "/api/v1/doctors/:id": () => `/api/v1/doctors/${doctorId}`,
+    "/api/v1/doctors/me/profile": () => "/api/v1/doctors/me/profile",
+    "/api/v1/availability": () => `/api/v1/availability?doctorId=${doctorId}`,
+    "/api/v1/bookings/my-bookings": () => "/api/v1/bookings/my-bookings",
+    "/api/v1/bookings/:id": () => `/api/v1/bookings/${consultationId}`,
+    "/api/v1/consultations/:id": () =>
+      `/api/v1/consultations/${consultationId}`,
+    "/api/v1/prescriptions/consultation/:consultationId": () =>
+      `/api/v1/prescriptions/consultation/${consultationId}`,
+    "/api/v1/payments/consultation/:consultationId": () =>
+      `/api/v1/payments/consultation/${consultationId}`,
+    "/api/v1/search/doctors": () =>
+      `/api/v1/search/doctors?specialty=${specialty}`,
+    "/api/v1/admin/analytics": () => "/api/v1/admin/analytics",
+    "/api/v1/admin/audit-logs": () => "/api/v1/admin/audit-logs?limit=100",
+    "/api/v1/admin/doctors/:id": () =>
+      `/api/v1/admin/doctors/${unverifiedDoctorId}`,
+  };
+
+  /** Routes whose replies may carry each kind of PHI (to permitted callers). */
+  const PHI_ROUTES = {
+    prescription: new Set([
+      "/api/v1/prescriptions/consultation/:consultationId",
+    ]),
+    notes: new Set([
+      "/api/v1/bookings/my-bookings",
+      "/api/v1/bookings/:id",
+      "/api/v1/consultations/:id",
+    ]),
+  };
+
+  function allowedPersonalKeys(route: string, role: Role): Set<string> {
+    if (route === "/api/v1/auth/me") return new Set(PERSONAL_KEYS);
+    if (
+      role === "admin" &&
+      (route === "/api/v1/admin/audit-logs" ||
+        route === "/api/v1/admin/doctors/:id")
+    ) {
+      return new Set(["email"]);
+    }
+    return new Set();
+  }
+
+  function apiGetRoutes(): string[] {
+    return [
+      ...new Set(
+        app.routeTable
+          .filter((r) => r.method === "GET" && r.url.startsWith("/api/v1"))
+          .map((r) => r.url),
+      ),
+    ].sort();
+  }
+
+  it("knows every GET route of the API", () => {
+    const unknown = apiGetRoutes().filter((r) => !(r in urlFor));
+    expect(unknown, "add these routes to the leak scanner").toEqual([]);
+  });
+
+  it("no reply to any caller leaks ciphertext, secrets, personal data or misplaced PHI", async () => {
+    const findings: string[] = [];
+    let served = 0;
+
+    for (const route of apiGetRoutes()) {
+      for (const role of ROLES) {
+        const res = await app.inject({
+          method: "GET",
+          url: urlFor[route]!(),
+          headers: role === "anonymous" ? {} : authHeader(users[role]),
+        });
+        const where = `${role} GET ${route} (${res.statusCode})`;
+        if (res.statusCode >= 500) findings.push(`${where}: server error`);
+        // Refusals are covered elsewhere; even they must not leak, though.
+        if (CIPHERTEXT_PATTERN.test(res.body))
+          findings.push(`${where}: ciphertext`);
+        if (res.statusCode !== 200) continue;
+        served++;
+
+        const keys = collectKeys(res.json());
+        for (const k of SECRET_KEYS) {
+          if (keys.has(k)) findings.push(`${where}: secret key ${k}`);
+        }
+        const allowed = allowedPersonalKeys(route, role);
+        for (const k of PERSONAL_KEYS) {
+          if (keys.has(k) && !allowed.has(k)) {
+            findings.push(`${where}: personal key ${k}`);
+          }
+        }
+
+        // By value: the patient's contact data is theirs alone.
+        const own = route === "/api/v1/auth/me" && role === "patient";
+        for (const value of Object.values(personal)) {
+          if (!own && res.body.includes(value)) {
+            findings.push(`${where}: patient contact value`);
+          }
+        }
+        const emailAllowed = own || (role === "admin" && allowed.has("email"));
+        if (!emailAllowed && res.body.includes(users.patient.email)) {
+          findings.push(`${where}: patient email value`);
+        }
+
+        // PHI only where it belongs.
+        for (const v of [PHI.diagnosis, PHI.advice]) {
+          if (res.body.includes(v) && !PHI_ROUTES.prescription.has(route)) {
+            findings.push(`${where}: prescription content`);
+          }
+        }
+        for (const v of [PHI.notes, PHI.clinicalNotes]) {
+          if (res.body.includes(v) && !PHI_ROUTES.notes.has(route)) {
+            findings.push(`${where}: consultation notes`);
+          }
+        }
+      }
+    }
+
+    expect(findings).toEqual([]);
+    // Sanity: the scan actually saw replies (not a run of 401s).
+    expect(served).toBeGreaterThan(20);
+  });
+
+  it("the consultation's parties and an admin do see its PHI; others do not", async () => {
+    const get = (url: string, user: User) =>
+      app.inject({ method: "GET", url, headers: authHeader(user) });
+    for (const role of ["patient", "doctor", "admin"] as const) {
+      const p = await get(
+        `/api/v1/prescriptions/consultation/${consultationId}`,
+        users[role],
+      );
+      expect(p.body, role).toContain(PHI.diagnosis);
+      const c = await get(
+        `/api/v1/consultations/${consultationId}`,
+        users[role],
+      );
+      expect(c.body, role).toContain(PHI.clinicalNotes);
+    }
+    const p = await get(
+      `/api/v1/prescriptions/consultation/${consultationId}`,
+      users.otherPatient,
+    );
+    expect(p.statusCode).toBe(403);
+    expect(p.body).not.toContain(PHI.diagnosis);
+  });
+});

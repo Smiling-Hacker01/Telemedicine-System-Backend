@@ -6,6 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import {
+  accessTokenFor,
   buildTestApp,
   signedWebhook,
   TEST_PASSWORD,
@@ -21,7 +22,7 @@ describe("E2E journeys", () => {
   const data = new TestData();
 
   const call = (
-    method: "GET" | "POST",
+    method: "GET" | "POST" | "PATCH",
     url: string,
     opts: { payload?: unknown; token?: string } = {},
   ) =>
@@ -41,9 +42,115 @@ describe("E2E journeys", () => {
     await app.close();
   });
 
-  it.todo(
-    "J1 patient happy path: register → search → book → pay (sandbox) → consult → prescription → read with signatureValid",
-  );
+  it("J1 patient happy path: register → search → book → pay (sandbox) → consult → prescription → read with signatureValid", async () => {
+    const specialty = `J1Spec${uniqueTag()}`;
+    const { user: doctorUser, doctor } = await data.createDoctor({
+      fee: 600,
+      specialties: [specialty],
+      lastName: "Vaidya",
+    });
+    const slot = await data.createSlot({ doctorId: doctor.id });
+    const doctorToken = accessTokenFor(doctorUser);
+
+    // Register.
+    const reg = await call("POST", "/auth/register", {
+      payload: {
+        email: `j1.${uniqueTag()}@test.amrutam.local`,
+        password: "J1-Journey-Pass1",
+        firstName: "Jaya",
+        lastName: "One",
+      },
+    });
+    expect(reg.statusCode).toBe(201);
+    data.trackUser(reg.json().data.user.id);
+    const patient = reg.json().data.tokens.accessToken as string;
+
+    // Search: the public card, no contact details.
+    const found = await call("GET", `/search/doctors?specialty=${specialty}`);
+    expect(found.json().data).toEqual([
+      expect.objectContaining({
+        id: doctor.id,
+        lastName: "Vaidya",
+        consultationFee: "600.00",
+      }),
+    ]);
+    expect(found.body).not.toContain(doctorUser.email);
+
+    // Book with a reason for the visit, then pay through the sandbox.
+    const booked = await call("POST", "/bookings", {
+      token: patient,
+      payload: { slotId: slot.id, notes: "Acidity after meals" },
+    });
+    expect(booked.statusCode).toBe(201);
+    const id = booked.json().data.consultation.id;
+    const intent = await call("POST", "/payments/initiate", {
+      token: patient,
+      payload: { consultationId: id },
+    });
+    expect(intent.json().data).toMatchObject({ amount: "600.00" });
+    const paid = await call(
+      "POST",
+      intent.json().data.sandboxCompleteUrl.replace("/api/v1", ""),
+      { token: patient, payload: { outcome: "success" } },
+    );
+    expect(paid.json().status).toBe("PAYMENT_SUCCESS");
+
+    // The consultation: start, clinical notes, prescription, complete.
+    const start = await call("PATCH", `/consultations/${id}/status`, {
+      token: doctorToken,
+      payload: { status: "IN_PROGRESS" },
+    });
+    expect(start.statusCode).toBe(200);
+    expect(start.json().data.consultation.notes).toBe("Acidity after meals");
+    const notes = await call("PATCH", `/consultations/${id}/notes`, {
+      token: doctorToken,
+      payload: { clinicalNotes: "Pitta aggravation; diet advice given" },
+    });
+    expect(notes.statusCode).toBe(200);
+    const issued = await call("POST", "/prescriptions", {
+      token: doctorToken,
+      payload: {
+        consultationId: id,
+        diagnosis: "Amlapitta",
+        medications: [
+          {
+            name: "Avipattikar Churna",
+            dosage: "1 tsp",
+            frequency: "Before meals",
+            durationDays: 14,
+          },
+        ],
+        advice: "Avoid spicy food",
+      },
+    });
+    expect(issued.statusCode).toBe(201);
+    expect(issued.json().data.prescription.version).toBe(1);
+    const done = await call("PATCH", `/consultations/${id}/status`, {
+      token: doctorToken,
+      payload: { status: "COMPLETED" },
+    });
+    expect(done.json().data.consultation.status).toBe("COMPLETED");
+
+    // The patient reads everything back, verified.
+    const consultation = await call("GET", `/consultations/${id}`, {
+      token: patient,
+    });
+    expect(consultation.json().data.consultation).toMatchObject({
+      status: "COMPLETED",
+      hasPrescription: true,
+      notes: "Acidity after meals",
+      clinicalNotes: "Pitta aggravation; diet advice given",
+      payment: expect.objectContaining({ status: "SUCCESS" }),
+    });
+    const rx = await call("GET", `/prescriptions/consultation/${id}`, {
+      token: patient,
+    });
+    expect(rx.json().data.prescription).toMatchObject({
+      diagnosis: "Amlapitta",
+      advice: "Avoid spicy food",
+      signatureValid: true,
+    });
+  });
   it("J2 cancel and rebook: book → pay (failure, retry, success) → cancel → refund pending → refund processed → second patient books the same slot", async () => {
     // Doctor verification is an admin step (J4); start from a verified doctor.
     const { doctor } = await data.createDoctor({ fee: 750 });

@@ -150,6 +150,58 @@ if [[ "${SMOKE_PHASE:-0}" -ge 4 ]]; then
   fi
 fi
 
+# Phase 5 checks: PHI / PII exposure
+if [[ "${SMOKE_PHASE:-0}" -ge 5 ]]; then
+  cipher='[0-9a-f]{24}:[0-9a-f]{32}:[0-9a-f]+'
+  call GET "/api/v1/search/doctors?limit=20"
+  if [[ "$CODE" == 200 ]] && ! grep -q '"email"' "$tmp_body"; then pass "search has no email fields"; else fail "search leaks email: $CODE"; fi
+  doc=$(echo "$BODY" | json ".data[0]?.id")
+  if [[ -n "$doc" ]]; then
+    call GET "/api/v1/doctors/$doc"
+    if [[ "$CODE" == 200 ]] && ! grep -qE '"(email|phone|address|dateOfBirth)"' "$tmp_body"; then pass "public doctor profile is the public DTO"; else fail "public doctor profile: $CODE ${BODY:0:160}"; fi
+  fi
+
+  # The seeded demo consultation (if this database was seeded by Phase 5+).
+  call POST /api/v1/auth/login "" '{"email":"rahul.verma@example.com","password":"AmrutamSecure2026!"}'
+  seeded=$(echo "$BODY" | json ".data.tokens?.accessToken")
+  if [[ -z "$seeded" ]]; then
+    echo "SKIP  seeded prescription: the seed patient cannot log in (not seeded)"
+  else
+    call GET "/api/v1/bookings/my-bookings?status=COMPLETED" "$seeded"
+    demo=$(echo "$BODY" | json ".data.find(c=>c.hasPrescription)?.id")
+    if [[ -z "$demo" ]]; then
+      echo "SKIP  seeded prescription: no completed consultation with a prescription"
+    else
+      call GET "/api/v1/prescriptions/consultation/$demo" "$seeded"
+      [[ "$(echo "$BODY" | json ".data.prescription.signatureValid")" == "true" ]] && pass "seeded prescription verifies (signature v2)" || fail "seeded prescription signature: ${BODY:0:200}"
+      call GET "/api/v1/consultations/$demo" "$seeded"
+      if [[ "$CODE" == 200 ]] && ! grep -qE "$cipher" "$tmp_body" && [[ -n "$(echo "$BODY" | json ".data.consultation.clinicalNotes")" ]]; then
+        pass "consultation shows decrypted notes and no ciphertext"
+      else
+        fail "consultation view: $CODE ${BODY:0:200}"
+      fi
+    fi
+  fi
+
+  now=$(node -e 'console.log(new Date().toISOString())')
+  call GET "/api/v1/availability/?status=AVAILABLE&startDate=$now"
+  slot=$(echo "$BODY" | json ".data.slots[0]?.id")
+  if [[ -z "$slot" ]]; then
+    echo "SKIP  notes cycle: no open future slot of a verified doctor (seed the database)"
+  else
+    noter=$(register notes)
+    call POST /api/v1/bookings/ "$noter" "{\"slotId\":\"$slot\",\"notes\":\"Smoke reason for visit\"}"
+    expect_code "book with notes" 201
+    cid=$(echo "$BODY" | json ".data.consultation.id")
+    [[ "$(echo "$BODY" | json ".data.consultation.notes")" == "Smoke reason for visit" ]] && pass "booking notes come back as plaintext" || fail "booking notes: ${BODY:0:160}"
+    if grep -qE "$cipher|\"prescription\"|\"email\"" "$tmp_body"; then fail "booking reply leaks ciphertext, prescription or email"; else pass "booking reply has no ciphertext, prescription or email"; fi
+    call PATCH "/api/v1/consultations/$cid/notes" "$noter" '{"clinicalNotes":"Patients cannot write these"}'
+    expect_code "a patient cannot write clinical notes" 403
+    call POST "/api/v1/bookings/$cid/cancel" "$noter" '{"cancellationReason":"Smoke test cleanup"}'
+    expect_code "cancel the notes booking" 200
+  fi
+fi
+
 echo
 if [[ $failures -eq 0 ]]; then echo "Smoke: all checks passed"; else echo "Smoke: $failures check(s) failed"; fi
 exit $failures

@@ -62,4 +62,16 @@ describe("OpenAPI Contract & Observability Health Endpoints", () => {
     expect(schema.info.title).toBe("Amrutam Telemedicine Backend API");
     expect(schema.paths).toBeDefined();
   });
+
+  it("documents response bodies from the route schemas (Phase 5)", async () => {
+    const schema = (
+      await app.inject({ method: "GET", url: "/docs/json" })
+    ).json();
+    const doctor =
+      schema.paths["/api/v1/doctors/{id}"].get.responses["200"].content[
+        "application/json"
+      ].schema.properties.data.properties.doctor;
+    expect(Object.keys(doctor.properties)).toContain("consultationFee");
+    expect(Object.keys(doctor.properties)).not.toContain("email");
+  });
 });

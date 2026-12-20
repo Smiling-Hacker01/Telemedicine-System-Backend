@@ -16,6 +16,7 @@ import { prisma } from "../../src/config/database.js";
 import { hashPassword } from "../../src/shared/security/hash.js";
 import { generateMfaSecret } from "../../src/shared/security/totp.js";
 import { generateRecoveryCodes } from "../../src/shared/security/recovery-codes.js";
+import { sealNote } from "../../src/modules/consultations/notes-crypto.js";
 
 /** Password every factory-created user can log in with. */
 export const TEST_PASSWORD = "SecurePass123!";
@@ -156,7 +157,11 @@ export class TestData {
     slot: AvailabilitySlot;
     status?: ConsultationStatus;
     paymentStatus?: PaymentStatus;
+    /** Plaintext; stored encrypted, as the booking service stores it. */
     notes?: string;
+    /** Plaintext; stored encrypted, as the notes endpoint stores it. */
+    clinicalNotes?: string;
+    actualEndTime?: Date;
     /** Defaults to null, i.e. createdAt + PAYMENT_HOLD_MINUTES. */
     paymentDueAt?: Date;
   }): Promise<{ consultation: Consultation; payment: Payment }> {
@@ -178,7 +183,9 @@ export class TestData {
         consultationType: ConsultationType.VIDEO,
         scheduledStartTime: opts.slot.startTime,
         scheduledEndTime: opts.slot.endTime,
-        notes: opts.notes,
+        actualEndTime: opts.actualEndTime,
+        notes: sealNote(opts.notes),
+        clinicalNotes: sealNote(opts.clinicalNotes),
       },
     });
     const payment = await prisma.payment.create({

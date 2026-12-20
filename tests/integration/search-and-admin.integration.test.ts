@@ -110,7 +110,7 @@ describe("Doctor Search & Admin Analytics Integration", () => {
     expect(res.statusCode).toBe(200);
     const body = res.json();
     expect(body.data.length).toBeGreaterThan(0);
-    expect(body.data[0].user.profile.lastName).toBe("Panchal");
+    expect(body.data[0].lastName).toBe("Panchal");
   });
 
   it("Search: should filter doctors by fee range and experience", async () => {

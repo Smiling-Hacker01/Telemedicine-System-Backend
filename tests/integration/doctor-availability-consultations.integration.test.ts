@@ -180,10 +180,7 @@ describe("Doctor Availability & Consultation Workflows", () => {
       method: "PATCH",
       url: `/api/v1/consultations/${consultationId}/status`,
       headers: { authorization: `Bearer ${doctorToken}` },
-      payload: {
-        status: "COMPLETED",
-        notes: "Patient responded well to advice",
-      },
+      payload: { status: "COMPLETED" },
     });
 
     expect(completeRes.statusCode).toBe(200);
