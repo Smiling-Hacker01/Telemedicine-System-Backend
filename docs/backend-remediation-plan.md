@@ -398,7 +398,7 @@ The same Definition of Done (Section 1) applies to every feature here. Each feat
   - CI runs Mailpit (a service) and SeaweedFS (started after checkout, because it needs the repository's credentials file).
   - The coverage thresholds are raised to the Section 6 bar (lines, functions and statements 85 %, branches 80 %).
   - `docker-compose.yml` lost the obsolete `version` key and shares one environment block between `app` and `worker`.
-  - **Open:** `npm audit --omit=dev` reports advisories that Phase 8 does not introduce:
+  - **Resolved in Phase 9** (`npm audit` now reports 0): at the end of Phase 8, `npm audit --omit=dev` reported advisories that Phase 8 does not introduce:
     - `zod < 4`: memory exhaustion on oversized constrained collections. The fix is a Zod 4 migration across the codebase; Fastify's 1 MB body limit mitigates it meanwhile.
     - `@fastify/static` through `@fastify/swagger-ui` 5 (fixed in 6).
     - `glob`/`minimatch` through swagger-ui.
@@ -413,6 +413,18 @@ The same Definition of Done (Section 1) applies to every feature here. Each feat
 - **Admin user management:** list and search users, activate or deactivate (bumps `tokenVersion`), unlock the account, reset MFA (requires the admin's own fresh MFA). Every action is audited with a reason.
 
 Edge cases: an expired token, an already-used token, a token for a deleted user, a resubmission while one is still pending → 409, an admin can't deactivate themselves, the last remaining admin can't be deactivated.
+
+**As built (Phase 9):**
+
+- **Dependencies:** all `npm audit` advisories cleared. Zod 4 with `fastify-type-provider-zod` 7 (response conversions are codecs), `@fastify/swagger-ui` 6, Vitest 5, and overrides for `effect` and `deepmerge-ts` under `@prisma/config`.
+- **Emailed tokens** (`user_tokens`): 256-bit, stored as SHA-256, one table with a purpose. A conditional update consumes a token, so concurrent uses can't both win; issuing a new one deletes the unused ones. Failures are audited with the reason, against the token's owner when known. The worker's hourly `auth.tokens.cleanup` removes them a day after they lapse.
+- **Email verification:** resend is limited to one per minute and 5 per hour per user. The gate on booking and credential submission reads the cached auth state, which verification invalidates. If the email can't be queued, registration still succeeds and the user can ask for another link.
+- **Passwords:** a reset or change revokes refresh tokens, bumps `tokenVersion`, clears the lockout and emails a notice. Change returns a fresh session. "Last 5" means the current password and the 4 before it (`password_history`). A reused password leaves the reset link usable. A completed reset also verifies the email, since the link proves the address. Reset emails are limited to 5 per address per hour.
+- **Verification requests:** a partial unique index allows one open request per doctor. The licence number is copied from the profile on submit; approval requires it to be unchanged. It can't change while under review; changing it later removes the badge. The direct `PATCH /doctors/:id/verify` is gone: approval is the only way to a badge, and `POST /admin/doctors/:id/revoke-verification` removes one.
+- **Admin routes authenticate on request**, before the body is validated, so callers who aren't admins get 401/403 rather than validation details.
+- **Found on the way (fixed):** `mfa/disable` counted wrong codes towards the lockout but never enforced it, so a stolen session could keep guessing. It now returns `ACCOUNT_LOCKED`, as does the new admin MFA reset.
+- **Tooling:** on Windows, running Vitest 5 from a lower-case drive path (`d:\...`, common in VS Code terminals) failed every file at load. The npm test scripts now go through `scripts/vitest.mjs`, which normalises the path.
+- **Not testable here:** the last-active-admin rule is tested with the count stubbed, because parallel test files create admins in the same database; the count itself is tested separately.
 
 ### Phase 10: Scheduling
 
@@ -532,6 +544,14 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | Unpaid-booking expiry and idempotency purging run in the job worker (`node dist/worker.js`), not the API: deploy at least one worker | 8 |
 | New required env vars `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`; new optional `JOB_*`, `SMTP_*`, `MAIL_FROM`, `SMS_*`, `S3_*`, `FILE_*`, `SENTRY_*` (see README) | 8 |
 | Admin lists, the dashboard and doctor search read in one snapshot: `meta.total` always matches the page it came with | 8 |
+| Validation error details use Zod 4 issue codes and messages (e.g. `invalid_format` instead of `invalid_string`); the OpenAPI document marks timestamps `date-time` and no longer has a `PaymentView` component | 9 |
+| Booking needs a verified email: `403 EMAIL_NOT_VERIFIED` until `POST /auth/verify-email`. Sessions and `/auth/me` carry `emailVerified` | 9 |
+| New `/auth/verify-email`, `/auth/verify-email/resend`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/change-password`. The web app needs `/verify-email?token=`, `/reset-password?token=`, `/forgot-password`, `/doctor/verification` and `/doctor/profile` pages | 9 |
+| `PATCH /doctors/:id/verify` removed: use `/doctors/me/verification-requests` and `/admin/verification-requests/:id/approve` or `/reject`, and `/admin/doctors/:id/revoke-verification` | 9 |
+| `licenseNumber` can be changed in `PATCH /doctors/me/profile`; doing so removes the badge | 9 |
+| Profile: `gender` and `bloodGroup` are enums (`FEMALE`, `O_POSITIVE`), `dateOfBirth` is `YYYY-MM-DD`, `emergencyContact` is split into `emergencyContactName` and `emergencyContactPhone` | 9 |
+| `/admin/*` answers 401/403 before validating the request; `mfa/disable` can answer `403 ACCOUNT_LOCKED` | 9 |
+| New env `APP_PUBLIC_URL` (must be https when `NODE_ENV=production`, or start-up fails), `EMAIL_VERIFICATION_TTL_HOURS`, `PASSWORD_RESET_TTL_MIN` | 9 |
 
 ---
 

@@ -134,9 +134,9 @@ sum(increase(amrutam_consultation_bookings_total[1h]))
 - **Symptom**: emails or SMS not arriving; unpaid bookings not expiring; `Job gave up` log lines; Sentry events tagged `job`.
 - **Model**: the API enqueues on the BullMQ queue `amrutam-jobs` (Redis keys `${REDIS_KEY_PREFIX}bull:amrutam-jobs:*`); one or more worker processes (`node dist/worker.js`) run the jobs. A job is retried `JOB_MAX_ATTEMPTS` times with exponential backoff (5 s, 10 s, 20 s, ...). A bad payload, a refused recipient or another 4xx outcome fails at once. A job that gives up stays in the queue's failed set (the dead letters) for 7 days; completed jobs are kept for 1 hour.
 - **Diagnosis**:
-  1. Is a worker running? Its log shows `Job worker started`; recurring schedules exist: `redis-cli KEYS "amrutam:bull:amrutam-jobs:repeat:*"` → `bookings.maintenance`, `files.cleanup`.
+  1. Is a worker running? Its log shows `Job worker started`; recurring schedules exist: `redis-cli KEYS "amrutam:bull:amrutam-jobs:repeat:*"` → `bookings.maintenance`, `files.cleanup`, `auth.tokens.cleanup`.
   2. Backlog and dead letters: `redis-cli LLEN amrutam:bull:amrutam-jobs:wait`, `redis-cli ZCARD amrutam:bull:amrutam-jobs:failed`.
-  3. Why a job failed: `redis-cli HGET amrutam:bull:amrutam-jobs:<jobId> failedReason` (payloads may hold an email address or phone number: treat as personal data).
+  3. Why a job failed: `redis-cli HGET amrutam:bull:amrutam-jobs:<jobId> failedReason` (payloads may hold an email address or phone number, and verification or password-reset emails hold a live link until it expires: treat Redis as sensitive).
 - **Remediation**:
   - Start or scale workers (they share the queue; schedules are created once whatever the number of workers).
   - SMTP down: fix the server; failed jobs can be retried from code (`(await queue.getJob(id)).retry()`) once it is back.
@@ -155,3 +155,12 @@ sum(increase(amrutam_consultation_bookings_total[1h]))
 ### Runbook 6: Error Reports (Sentry)
 - Off unless `SENTRY_DSN` is set. Only server faults are reported: 5xx responses (tagged with the route pattern, method and correlation id, user by id only) and jobs that gave up.
 - Events carry no request body, query string, cookies or credentials; messages are cut to their first line (database errors can quote data). Find the full context in the logs by correlation id.
+
+### Runbook 7: Accounts and Doctor Verification
+- **"I never got the email"**: check the worker and SMTP (Runbook 4). A signed-in user can call `POST /api/v1/auth/verify-email/resend` (one per minute, 5 per hour). Only the newest link works. Links open `APP_PUBLIC_URL`.
+- **Locked out**: `POST /api/v1/admin/users/:id/unlock`, or the user resets their password, which also clears the lockout.
+- **Lost authenticator and recovery codes**: `POST /api/v1/admin/users/:id/reset-mfa` with a code from the administrator's own authenticator. Confirm the person's identity first. Every session ends.
+- **Suspected account takeover**: `POST /api/v1/admin/users/:id/deactivate` ends every session at once.
+- **Only administrator lost MFA**: no API path exists by design (an administrator can't reset themselves). Keep at least two active administrators.
+- **Doctor verification**: `GET /api/v1/admin/verification-requests` lists what is waiting, oldest first; open documents with `GET /api/v1/files/:id/download`. A `409` on approve that mentions the licence number means it changed after submission: reject the request so the doctor can submit again.
+- Every action above needs a `reason` (approval: an optional `note`) and is in `/api/v1/admin/audit-logs`.

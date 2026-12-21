@@ -76,4 +76,14 @@ Status: `open`, `in progress`, `partial` (the regression test passes; part of th
 | PDF (Devanagari text layer, embedded fonts, pagination) | `pdf-renderer` |
 | Sentry (scrubbing, 5xx only) | `phase8-core`, `sentry.integration` (fake endpoint) |
 
+**Phase 9 (identity and self-verification):** no register bug; one found on the way: `mfa/disable` never enforced the lockout it counted towards (test: `admin-users.integration › disabling your own MFA enforces the same lockout`). `npm audit` went from 15 advisories to 0.
+
+| Phase 9 component | Tests |
+| :--- | :--- |
+| Email verification, resend limits, forgot/reset/change password, password history, token cleanup | `identity.integration`, `phase9-core` |
+| Verification requests, review, revocation, licence changes | `doctor-verification.integration` (real uploads), journey J4 |
+| Admin user management | `admin-users.integration` |
+| Patient profile | `patient-profile.integration`, `phase9-core` |
+| Leaks and contract for every new route | leak scanner, `openapi-contract` |
+
 **Register closed (Phase 7):** all 53 audited bugs are fixed. No `knownBug` remains, and `SHOW_KNOWN_BUGS=1 npx vitest run tests/regression` passes 70/70. QA-08 stays marked partial only because the real payment gateway checkout is the Phase 12 feature; its bug (no way to learn a payment's status) is fixed. Phases 8–13 are the audit-gap features.
