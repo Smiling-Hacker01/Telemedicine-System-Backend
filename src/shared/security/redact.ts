@@ -36,6 +36,9 @@ const EXACT_KEYS = new Set(
     "advice",
     "notes",
     "clinicalNotes",
+    "symptoms",
+    "currentMedicines",
+    "allergies",
   ].map((k) => k.toLowerCase()),
 );
 

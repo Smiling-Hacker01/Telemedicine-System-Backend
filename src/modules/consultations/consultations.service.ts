@@ -17,7 +17,15 @@ import {
   UpdateConsultationNotesInput,
   UpdateConsultationStatusInput,
 } from "./consultations.schemas.js";
-import { canEditClinicalNotes, canTransition } from "./state-machine.js";
+import {
+  announceConsultationEnded,
+  publishConsultationEvent,
+} from "./consultation-events.js";
+import {
+  canEditClinicalNotes,
+  canTransition,
+  TERMINAL_STATUSES,
+} from "./state-machine.js";
 import {
   consultationLifecycle,
   ConsultationLifecycleService,
@@ -128,6 +136,14 @@ export class ConsultationsService {
         ...(overridden ? { overrideReason: input.overrideReason } : {}),
       },
     });
+    if (TERMINAL_STATUSES.has(to)) {
+      await announceConsultationEnded({ ...consultation, status: to });
+    } else {
+      await publishConsultationEvent(consultationId, {
+        type: "status",
+        status: to,
+      });
+    }
 
     return this.view(consultationId);
   }

@@ -9,6 +9,8 @@ export interface JwtUserPayload {
   mfaVerified: boolean;
   /** Current email-verification state from the database (Phase 9). */
   emailVerified: boolean;
+  /** Bumped by logout-all; a chat ticket carries it (Phase 11). */
+  tokenVersion: number;
 }
 
 export interface AuthTokens {

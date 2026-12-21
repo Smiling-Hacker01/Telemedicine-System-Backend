@@ -149,6 +149,8 @@ model User {
   userTokens         UserToken[]
   passwordHistory    PasswordHistory[]
   reviewedRequests   DoctorVerificationRequest[] @relation("VerificationReviewer")
+  sentMessages       ConsultationMessage[]
+  sharedAttachments  ConsultationAttachment[]
 
   @@index([email])
   @@index([role])
@@ -307,13 +309,18 @@ model Consultation {
   createdAt              DateTime           @default(now()) @db.Timestamptz(6)
   updatedAt              DateTime           @updatedAt @db.Timestamptz(6)
 
-  patient      User             @relation("PatientConsultations", fields: [patientId], references: [id])
-  doctor       Doctor           @relation("DoctorConsultations", fields: [doctorId], references: [id])
-  slot         AvailabilitySlot @relation(fields: [slotId], references: [id])
+  patient      User                     @relation("PatientConsultations", fields: [patientId], references: [id])
+  doctor       Doctor                   @relation("DoctorConsultations", fields: [doctorId], references: [id])
+  slot         AvailabilitySlot         @relation(fields: [slotId], references: [id])
   prescription Prescription?
   payment      Payment?
+  messages     ConsultationMessage[]
+  attachments  ConsultationAttachment[]
+  intake       ConsultationIntake?
+  callEvents   ConsultationCallEvent[]
 
   @@index([patientId, status])
+  @@index([doctorId, patientId, scheduledStartTime])
   @@index([doctorId, status])
   @@index([slotId])
   @@index([status, scheduledStartTime])
@@ -484,6 +491,7 @@ model FileUpload {
   licenseFor      DoctorVerificationRequest[] @relation("VerificationLicenseFile")
   degreeFor       DoctorVerificationRequest[] @relation("VerificationDegreeFile")
   governmentIdFor DoctorVerificationRequest[] @relation("VerificationGovernmentIdFile")
+  attachedTo      ConsultationAttachment?
 
   @@index([ownerId, createdAt])
   @@index([status, expiresAt])
@@ -552,4 +560,76 @@ model DoctorVerificationRequest {
   @@index([doctorId, createdAt])
   @@index([status, submittedAt])
   @@map("doctor_verification_requests")
+}
+
+/// A chat message in a consultation (Phase 11).
+model ConsultationMessage {
+  id              String   @id @default(uuid()) @db.Uuid
+  consultationId  String   @db.Uuid
+  /// 1, 2, 3, ... within the consultation, in the order messages were stored.
+  seq             Int
+  senderId        String   @db.Uuid
+  /// Chosen by the client; resending the same one never stores a second message.
+  clientMessageId String   @db.VarChar(64)
+  /// AES-256-GCM ciphertext.
+  body            String   @db.Text
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderId], references: [id])
+
+  @@unique([consultationId, seq])
+  @@unique([consultationId, senderId, clientMessageId])
+  @@map("consultation_messages")
+}
+
+/// A file (lab report, image) one party shared in a consultation (Phase 11).
+model ConsultationAttachment {
+  id             String   @id @default(uuid()) @db.Uuid
+  consultationId String   @db.Uuid
+  /// A file belongs to one consultation only.
+  fileId         String   @unique @db.Uuid
+  uploadedById   String   @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  file         FileUpload   @relation(fields: [fileId], references: [id])
+  uploadedBy   User         @relation(fields: [uploadedById], references: [id])
+
+  @@index([consultationId, createdAt])
+  @@map("consultation_attachments")
+}
+
+/// The form a patient fills in before the visit, once (Phase 11).
+model ConsultationIntake {
+  id             String   @id @default(uuid()) @db.Uuid
+  consultationId String   @unique @db.Uuid
+  /// AES-256-GCM ciphertext of the answers as JSON.
+  payload        String   @db.Text
+  submittedAt    DateTime @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+
+  @@map("consultation_intakes")
+}
+
+/// Join and leave events the video server reported (Phase 11).
+model ConsultationCallEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  consultationId String   @db.Uuid
+  /// The video server's event id: a redelivered event is stored once.
+  eventId        String   @unique @db.VarChar(100)
+  type           String   @db.VarChar(40)
+  roomSid        String   @db.VarChar(64)
+  /// The party's user id; null for events about the room itself.
+  participantId  String?  @db.Uuid
+  /// One connection of a participant; a rejoin gets a new one.
+  participantSid String?  @db.VarChar(64)
+  occurredAt     DateTime @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+
+  @@index([consultationId, roomSid])
+  @@map("consultation_call_events")
 }

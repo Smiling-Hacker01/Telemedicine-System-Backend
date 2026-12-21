@@ -33,6 +33,8 @@ export const JOB_PAYLOADS = {
   "files.cleanup": z.object({}).strict(),
   "auth.tokens.cleanup": z.object({}).strict(),
   "availability.generate": z.object({}).strict(),
+  /** Ends the call of a consultation that is over (Phase 11). */
+  "video.room.close": z.object({ consultationId: z.string().uuid() }).strict(),
 } as const;
 
 export type JobName = keyof typeof JOB_PAYLOADS;

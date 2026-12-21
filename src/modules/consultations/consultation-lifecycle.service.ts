@@ -25,6 +25,7 @@ import {
   InvalidStateTransitionError,
   NotFoundError,
 } from "../../shared/errors/app-error.js";
+import { announceConsultationEnded } from "./consultation-events.js";
 import { canCancel, type Actor } from "./state-machine.js";
 
 type Tx = Prisma.TransactionClient;
@@ -276,6 +277,7 @@ export class ConsultationLifecycleService {
 
     await this.auditCancellation(outcome, actor, reason, meta);
     if (outcome.slotFreed) await invalidateSearchCache("slot freed");
+    await announceConsultationEnded(outcome.consultation);
     return outcome.consultation;
   }
 

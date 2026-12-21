@@ -4,6 +4,12 @@ import { doctorsRoutes } from "../modules/doctors/doctors.routes.js";
 import { availabilityRoutes } from "../modules/availability/availability.routes.js";
 import { bookingsRoutes } from "../modules/bookings/bookings.routes.js";
 import { consultationsRoutes } from "../modules/consultations/consultations.routes.js";
+import { consultationRecordsRoutes } from "../modules/consultations/records.routes.js";
+import {
+  consultationCallRoutes,
+  videoWebhookRoutes,
+} from "../modules/video/video.routes.js";
+import { chatRoutes, registerChatSocket } from "../modules/chat/chat.routes.js";
 import { prescriptionsRoutes } from "../modules/prescriptions/prescriptions.routes.js";
 import { paymentsRoutes } from "../modules/payments/payments.routes.js";
 import { searchRoutes } from "../modules/search/search.routes.js";
@@ -17,6 +23,9 @@ export async function registerRoutes(app: FastifyInstance) {
   // Observability & Health endpoints
   await registerHealthAndMetricsRoutes(app);
 
+  // Live chat: /ws/consultations/:id (Phase 11)
+  await registerChatSocket(app);
+
   // API v1 Domain Modules
   await app.register(
     async (v1) => {
@@ -25,6 +34,12 @@ export async function registerRoutes(app: FastifyInstance) {
       await v1.register(availabilityRoutes, { prefix: "/availability" });
       await v1.register(bookingsRoutes, { prefix: "/bookings" });
       await v1.register(consultationsRoutes, { prefix: "/consultations" });
+      await v1.register(consultationCallRoutes, { prefix: "/consultations" });
+      await v1.register(chatRoutes, { prefix: "/consultations" });
+      await v1.register(consultationRecordsRoutes, {
+        prefix: "/consultations",
+      });
+      await v1.register(videoWebhookRoutes, { prefix: "/webhooks" });
       await v1.register(prescriptionsRoutes, { prefix: "/prescriptions" });
       await v1.register(paymentsRoutes, { prefix: "/payments" });
       await v1.register(searchRoutes, { prefix: "/search" });

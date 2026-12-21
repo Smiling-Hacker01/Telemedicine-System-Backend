@@ -199,6 +199,45 @@ export class ConsultationNotesLockedError extends AppError {
   }
 }
 
+/**
+ * The call, chat or file sharing of a consultation is not open now;
+ * `errors.reason` in the reply says why (Phase 11).
+ */
+export class ConsultationNotOpenError extends AppError {
+  constructor(reason: string, message: string) {
+    super(409, "CONSULTATION_NOT_OPEN", message, { reason });
+  }
+}
+
+/** A plain HTTP request to a WebSocket path. */
+export class UpgradeRequiredError extends AppError {
+  constructor(message = "Open this address with a WebSocket client") {
+    super(426, "UPGRADE_REQUIRED", message);
+  }
+}
+
+/** The pre-visit form can only be sent before the consultation starts. */
+export class IntakeClosedError extends AppError {
+  constructor(message: string) {
+    super(409, "INTAKE_CLOSED", message);
+  }
+}
+
+export class IntakeAlreadySubmittedError extends AppError {
+  constructor(message = "The intake form was already submitted") {
+    super(409, "INTAKE_ALREADY_SUBMITTED", message);
+  }
+}
+
+/** Stored health data that fails decryption is withheld, not served in part. */
+export class RecordIntegrityError extends AppError {
+  constructor(
+    message = "This record failed its integrity check and cannot be shown. The incident has been recorded.",
+  ) {
+    super(409, "RECORD_INTEGRITY_FAILURE", message);
+  }
+}
+
 /** The upload URL was used, but no bytes have arrived yet (Phase 8). */
 export class UploadIncompleteError extends AppError {
   constructor(message = "The file has not been uploaded yet") {

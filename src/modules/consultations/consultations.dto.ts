@@ -66,6 +66,8 @@ export const consultationSchema = z.object({
   clinicalNotes: z.string().nullable(),
   clinicalNotesUpdatedAt: dateTime.nullable(),
   hasPrescription: z.boolean(),
+  /** The patient sent the pre-visit form (GET /consultations/:id/intake). */
+  hasIntake: z.boolean(),
   createdAt: dateTime,
   updatedAt: dateTime,
   doctor: publicDoctorSchema.optional(),
@@ -94,6 +96,7 @@ export const consultationViewInclude = {
   slot: true,
   payment: true,
   prescription: { select: { id: true } },
+  intake: { select: { id: true } },
 } satisfies Prisma.ConsultationInclude;
 
 export type ConsultationView = Prisma.ConsultationGetPayload<{
@@ -110,6 +113,7 @@ export type ConsultationLike = Consultation & {
   slot?: AvailabilitySlot;
   payment?: Payment | null;
   prescription?: { id: string } | null;
+  intake?: { id: string } | null;
 };
 
 export function toConsultationDto(
@@ -145,6 +149,7 @@ export function toConsultationDto(
       : null,
     clinicalNotesUpdatedAt: c.clinicalNotesUpdatedAt,
     hasPrescription: Boolean(c.prescription),
+    hasIntake: Boolean(c.intake),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     ...(c.doctor ? { doctor: toPublicDoctor(c.doctor) } : {}),

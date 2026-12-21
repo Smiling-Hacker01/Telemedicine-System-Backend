@@ -7,6 +7,7 @@ import {
   Gender,
   BloodGroup,
 } from "@prisma/client";
+import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { encryptData } from "../src/shared/security/crypto.js";
 import { signPrescription } from "../src/modules/prescriptions/prescription-signature.js";
@@ -261,8 +262,10 @@ async function seedDemoConsultation(
       },
     });
 
+    const demoConsultationId = randomUUID();
     const demoConsultation = await tx.consultation.create({
       data: {
+        id: demoConsultationId,
         bookingReference: DEMO_BOOKING_REFERENCE,
         patientId,
         doctorId: demoDoctor.id,
@@ -273,7 +276,7 @@ async function seedDemoConsultation(
         scheduledEndTime: demoSlotEnd,
         actualStartTime: demoSlotStart,
         actualEndTime: demoSlotEnd,
-        meetingLink: `https://meet.amrutam.co.in/room/${DEMO_BOOKING_REFERENCE}`,
+        meetingLink: `${env.APP_PUBLIC_URL}/consultations/${demoConsultationId}`,
         // Encrypted at rest (QA-39).
         notes: encryptData(
           "Digestive sluggishness after meals for three weeks.",

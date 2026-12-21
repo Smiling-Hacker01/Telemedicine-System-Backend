@@ -23,6 +23,11 @@ const duration = z
   .string()
   .regex(/^\d+[smhd]$/, "must be a duration such as 15m, 12h or 7d");
 
+function isLoopbackUrl(url: string): boolean {
+  const { hostname } = new URL(url);
+  return ["localhost", "127.0.0.1", "[::1]"].includes(hostname);
+}
+
 export function durationToSeconds(value: string): number {
   const amount = Number(value.slice(0, -1));
   const unit = value.slice(-1);
@@ -187,6 +192,22 @@ const environmentSchema = z.object({
   // An upload not completed within this time is deleted by the worker.
   FILE_PENDING_TTL_MIN: z.coerce.number().int().min(5).max(1440).default(60),
 
+  // Video and audio calls (LiveKit). LIVEKIT_URL is where the API reaches the
+  // server; LIVEKIT_PUBLIC_URL is what browsers and apps connect to.
+  LIVEKIT_URL: z
+    .string()
+    .url()
+    .refine((u) => /^https?:\/\//i.test(u), "must be an http(s) URL"),
+  LIVEKIT_PUBLIC_URL: z
+    .string()
+    .url()
+    .refine((u) => /^wss?:\/\//i.test(u), "must be a ws(s) URL"),
+  LIVEKIT_API_KEY: z.string().min(3),
+  // Signs room tokens and checks LiveKit's webhooks.
+  LIVEKIT_API_SECRET: z
+    .string()
+    .min(32, "LIVEKIT_API_SECRET must be at least 32 characters"),
+
   // Error tracking (Sentry). Off unless a DSN is set.
   SENTRY_DSN: z.string().url().optional(),
   SENTRY_ENVIRONMENT: z.string().min(1).optional(),
@@ -214,6 +235,7 @@ const DISTINCT_SECRETS = [
   "PRESCRIPTION_SIGNING_KEY",
   "PAYMENT_WEBHOOK_SECRET",
   "METRICS_TOKEN",
+  "LIVEKIT_API_SECRET",
 ] as const;
 
 export const refinedEnvironmentSchema = environmentSchema.superRefine(
@@ -242,6 +264,19 @@ export const refinedEnvironmentSchema = environmentSchema.superRefine(
         code: z.ZodIssueCode.custom,
         path: ["APP_PUBLIC_URL"],
         message: "APP_PUBLIC_URL must use https in production",
+      });
+    }
+    // Calls carry health data and a bearer token: encrypted, except on a
+    // machine talking to itself.
+    if (
+      e.NODE_ENV === "production" &&
+      !e.LIVEKIT_PUBLIC_URL.toLowerCase().startsWith("wss://") &&
+      !isLoopbackUrl(e.LIVEKIT_PUBLIC_URL)
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["LIVEKIT_PUBLIC_URL"],
+        message: "LIVEKIT_PUBLIC_URL must use wss in production",
       });
     }
   },

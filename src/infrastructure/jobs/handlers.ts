@@ -27,6 +27,7 @@ export interface JobHandlerDeps {
   cleanupExpiredUploads: () => Promise<unknown>;
   cleanupStaleTokens: () => Promise<unknown>;
   generateSlots: () => Promise<unknown>;
+  closeVideoRoom: (consultationId: string) => Promise<unknown>;
 }
 
 export type JobHandler = (payload: unknown) => Promise<unknown>;
@@ -98,6 +99,10 @@ export function createJobHandlers(deps: JobHandlerDeps): JobHandlers {
     "availability.generate": async (payload) => {
       parsePayload("availability.generate", payload);
       return deps.generateSlots();
+    },
+    "video.room.close": async (payload) => {
+      const job = parsePayload("video.room.close", payload);
+      return deps.closeVideoRoom(job.consultationId);
     },
   };
 }

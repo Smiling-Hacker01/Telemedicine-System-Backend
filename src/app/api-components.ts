@@ -24,6 +24,15 @@ import {
   patientSummarySchema,
   paymentSummarySchema,
 } from "../modules/consultations/consultations.dto.js";
+import {
+  attachmentSchema,
+  intakeSchema,
+} from "../modules/consultations/records.routes.js";
+import { roomAccessSchema } from "../modules/video/video.routes.js";
+import {
+  chatTicketSchema,
+  messageSchema,
+} from "../modules/chat/chat.schemas.js";
 import { slotSchema } from "../modules/availability/availability.dto.js";
 import { scheduleTemplateSchema } from "../modules/availability/templates.dto.js";
 import { doctorSearchCardSchema } from "../modules/search/search.dto.js";
@@ -71,6 +80,11 @@ export const apiComponentSchemas: Record<string, ZodType> = {
   File: fileSchema,
   PresignedUpload: presignedUploadSchema,
   DownloadLink: downloadLinkSchema,
+  RoomAccess: roomAccessSchema,
+  ChatTicket: chatTicketSchema,
+  ChatMessage: messageSchema,
+  ConsultationAttachment: attachmentSchema,
+  ConsultationIntake: intakeSchema,
 };
 
 /**

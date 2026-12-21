@@ -26,6 +26,11 @@ x-backend-env: &backend-env
   S3_BUCKET: amrutam-files
   S3_ACCESS_KEY_ID: amrutam_s3_dev
   S3_SECRET_ACCESS_KEY: amrutam_s3_dev_secret_change_me
+  # Video and audio calls (LiveKit locally; LiveKit Cloud or your own server in production)
+  LIVEKIT_URL: http://livekit:7880
+  LIVEKIT_PUBLIC_URL: ws://localhost:7880
+  LIVEKIT_API_KEY: amrutam_lk_dev
+  LIVEKIT_API_SECRET: amrutam_livekit_dev_secret_change_me_32
 
 services:
   postgres:
@@ -86,6 +91,27 @@ services:
       - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Video and audio calls (API and signalling on http://localhost:7880).
+  livekit:
+    image: livekit/livekit-server:v1.9.12
+    container_name: amrutam_livekit
+    restart: always
+    command: ["--config", "/etc/livekit.yaml"]
+    ports:
+      - "7880:7880"
+      - "7881:7881"
+      - "7882:7882/udp"
+    volumes:
+      - ./docker/livekit/livekit.yaml:/etc/livekit.yaml:ro
+    # Reaches an API running on the host (npm run dev) with its webhooks.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:7880/ || exit 1"]
       interval: 5s
       timeout: 5s
       retries: 10
