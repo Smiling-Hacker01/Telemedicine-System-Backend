@@ -52,6 +52,8 @@ export const consultationSchema = z.object({
   slotId: z.string(),
   scheduledStartTime: dateTime,
   scheduledEndTime: dateTime,
+  /** At most 2 (POST /bookings/:id/reschedule). */
+  rescheduleCount: z.number().int(),
   actualStartTime: dateTime.nullable(),
   actualEndTime: dateTime.nullable(),
   paymentDueAt: dateTime.nullable(),
@@ -125,6 +127,7 @@ export function toConsultationDto(
     slotId: c.slotId,
     scheduledStartTime: c.scheduledStartTime,
     scheduledEndTime: c.scheduledEndTime,
+    rescheduleCount: c.rescheduleCount,
     actualStartTime: c.actualStartTime,
     actualEndTime: c.actualEndTime,
     paymentDueAt: c.paymentDueAt,

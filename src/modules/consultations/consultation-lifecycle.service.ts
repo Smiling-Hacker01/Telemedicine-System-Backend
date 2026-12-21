@@ -5,6 +5,7 @@ import {
   Prisma,
   SlotStatus,
   UserRole,
+  type AvailabilitySlot,
   type Consultation,
 } from "@prisma/client";
 import { invalidateSearchCache } from "../search/search-cache.js";
@@ -64,6 +65,17 @@ export function isPaymentHoldExpired(
   );
 }
 
+/**
+ * The booking moved to another slot between reading its slot id and locking
+ * that slot (Phase 10). The transaction starts over with the new slot.
+ */
+export class BookingMovedError extends Error {
+  constructor() {
+    super("The booking moved to another slot; retry with that slot locked");
+    this.name = "BookingMovedError";
+  }
+}
+
 export const EXPIRY_REASON = "Payment was not completed in time";
 
 /**
@@ -85,7 +97,7 @@ export class ConsultationLifecycleService {
     return rows.length > 0;
   }
 
-  private async lockConsultation(tx: Tx, id: string) {
+  async lockConsultation(tx: Tx, id: string) {
     await tx.$queryRaw`SELECT id FROM consultations WHERE id = ${id}::uuid FOR UPDATE`;
     return tx.consultation.findUnique({
       where: { id },
@@ -94,7 +106,37 @@ export class ConsultationLifecycleService {
   }
 
   /**
-   * Cancels a consultation whose slot the caller has already locked in `tx`.
+   * Gives back the slot of a booking that ended or moved, if it is still in
+   * the future: open for others, or closed when the doctor's schedule template
+   * no longer has it (Phase 10). The slot must be locked.
+   */
+  async releaseSlot(
+    tx: Tx,
+    slot: Pick<
+      AvailabilitySlot,
+      "id" | "status" | "startTime" | "closeOnRelease"
+    >,
+    now: Date,
+  ): Promise<boolean> {
+    const held =
+      slot.status === SlotStatus.BOOKED || slot.status === SlotStatus.HELD;
+    if (!held || slot.startTime.getTime() <= now.getTime()) return false;
+    await tx.availabilitySlot.update({
+      where: { id: slot.id },
+      data: {
+        status: slot.closeOnRelease
+          ? SlotStatus.CANCELLED
+          : SlotStatus.AVAILABLE,
+        heldUntil: null,
+        closeOnRelease: false,
+      },
+    });
+    return !slot.closeOnRelease;
+  }
+
+  /**
+   * Cancels a consultation whose slot (`lockedSlotId`) the caller has already
+   * locked in `tx`. Throws BookingMovedError if it is on another slot now.
    * Frees a future slot, moves a captured payment to REFUND_PENDING (the
    * refund itself is Phase 4) and releases the active-slot claim.
    */
@@ -102,6 +144,7 @@ export class ConsultationLifecycleService {
     tx: Tx,
     params: {
       consultationId: string;
+      lockedSlotId: string;
       actor: CancelActor;
       reason: string;
       now?: Date;
@@ -110,6 +153,8 @@ export class ConsultationLifecycleService {
     const now = params.now ?? new Date();
     const c = await this.lockConsultation(tx, params.consultationId);
     if (!c) throw new NotFoundError("Consultation", params.consultationId);
+
+    if (c.slotId !== params.lockedSlotId) throw new BookingMovedError();
 
     const check = canCancel(c.status, params.actor.role);
     if (!check.ok) throw new InvalidStateTransitionError(check.reason);
@@ -125,16 +170,7 @@ export class ConsultationLifecycleService {
       },
     });
 
-    let slotFreed = false;
-    const slotIsReleasable =
-      c.slot.status === SlotStatus.BOOKED || c.slot.status === SlotStatus.HELD;
-    if (slotIsReleasable && c.slot.startTime.getTime() > now.getTime()) {
-      await tx.availabilitySlot.update({
-        where: { id: c.slotId },
-        data: { status: SlotStatus.AVAILABLE, heldUntil: null },
-      });
-      slotFreed = true;
-    }
+    const slotFreed = await this.releaseSlot(tx, c.slot, now);
 
     let refundPending = false;
     if (c.payment) {
@@ -173,6 +209,7 @@ export class ConsultationLifecycleService {
     if (!c || !isPaymentHoldExpired(c, now)) return null;
     return this.cancelLocked(tx, {
       consultationId,
+      lockedSlotId: c.slotId, // unpaid bookings never move (canReschedule)
       actor: { userId: null, role: "SYSTEM" },
       reason: EXPIRY_REASON,
       now,
@@ -192,7 +229,6 @@ export class ConsultationLifecycleService {
     const existing = await prisma.consultation.findUnique({
       where: { id: consultationId },
       select: {
-        slotId: true,
         patientId: true,
         doctor: { select: { userId: true } },
       },
@@ -214,14 +250,21 @@ export class ConsultationLifecycleService {
     const outcome = await withTransactionRetry(
       () =>
         prisma.$transaction(async (tx) => {
-          await this.lockSlot(tx, existing.slotId);
+          // Read per attempt: rescheduling may have moved the booking.
+          const { slotId } = await tx.consultation.findUniqueOrThrow({
+            where: { id: consultationId },
+            select: { slotId: true },
+          });
+          await this.lockSlot(tx, slotId);
           return this.cancelLocked(tx, {
             consultationId,
+            lockedSlotId: slotId,
             actor: { userId: actor.userId, role },
             reason,
           });
         }, TX_LIMITS),
       {
+        retryIf: (err) => err instanceof BookingMovedError,
         onExhausted: (err) =>
           isTransientDatabaseError(err)
             ? err

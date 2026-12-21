@@ -116,6 +116,27 @@ export class DoctorNotVerifiedError extends AppError {
   }
 }
 
+/** The doctor's account is deactivated: they take no new appointments. */
+export class DoctorUnavailableError extends AppError {
+  constructor(message = "This doctor is not accepting appointments") {
+    super(409, "DOCTOR_UNAVAILABLE", message);
+  }
+}
+
+export type RescheduleRefusal =
+  | "NOT_SCHEDULED"
+  | "TOO_LATE"
+  | "LIMIT_REACHED"
+  | "SAME_SLOT"
+  | "DIFFERENT_DOCTOR";
+
+/** The booking can't be moved (decision D10); `errors.reason` in the reply says why. */
+export class RescheduleNotAllowedError extends AppError {
+  constructor(reason: RescheduleRefusal, message: string) {
+    super(409, "RESCHEDULE_NOT_ALLOWED", message, { reason });
+  }
+}
+
 export class DoctorProfileRequiredError extends AppError {
   constructor(message = "Create your doctor profile first") {
     super(404, "DOCTOR_PROFILE_REQUIRED", message);

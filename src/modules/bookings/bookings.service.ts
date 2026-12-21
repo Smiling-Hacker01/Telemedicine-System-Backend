@@ -21,8 +21,10 @@ import {
 import {
   CreateBookingInput,
   CancelBookingInput,
+  RescheduleBookingInput,
   QueryBookingsInput,
 } from "./bookings.schemas.js";
+import { systemClock, type Clock } from "../../shared/time/clock.js";
 import { auditConsultationView } from "../consultations/consultation-audit.js";
 
 type RequestingUser = { userId: string; role: UserRole };
@@ -31,6 +33,7 @@ export class BookingsService {
   constructor(
     private repo: BookingsRepository = bookingsRepository,
     private lifecycle: ConsultationLifecycleService = consultationLifecycle,
+    private clock: Clock = systemClock,
   ) {}
 
   async createBooking(
@@ -87,7 +90,27 @@ export class BookingsService {
     if (!consultation) {
       throw new NotFoundError("Consultation", bookingId);
     }
+    return this.authorizeView(consultation, requestingUser, meta);
+  }
 
+  /** The reference is what a patient reads out; the same access rules apply. */
+  async getBookingByReference(
+    reference: string,
+    requestingUser: RequestingUser,
+    meta: RequestMeta = {},
+  ) {
+    const consultation = await this.repo.findByBookingReference(reference);
+    if (!consultation) {
+      throw new NotFoundError("Consultation", reference);
+    }
+    return this.authorizeView(consultation, requestingUser, meta);
+  }
+
+  private async authorizeView(
+    consultation: BookedConsultation,
+    requestingUser: RequestingUser,
+    meta: RequestMeta,
+  ): Promise<BookedConsultation> {
     let denial: string | null = null;
     if (
       requestingUser.role === UserRole.PATIENT &&
@@ -167,6 +190,59 @@ export class BookingsService {
       input.cancellationReason,
       meta,
     );
+    return this.repo.findByIdOrThrow(bookingId);
+  }
+
+  /** The patient moves their confirmed booking to another slot (D10). */
+  async rescheduleBooking(
+    bookingId: string,
+    patientId: string,
+    input: RescheduleBookingInput,
+    meta: RequestMeta = {},
+  ) {
+    const booking = await this.repo.findById(bookingId);
+    if (!booking) throw new NotFoundError("Consultation", bookingId);
+    const audit = (
+      outcome: AuditOutcome,
+      metadata: Record<string, string | number>,
+    ) =>
+      auditService.record({
+        actorId: patientId,
+        actorRole: UserRole.PATIENT,
+        action: "CONSULTATION_RESCHEDULED",
+        resourceType: "Consultation",
+        resourceId: bookingId,
+        outcome,
+        ...meta,
+        metadata,
+      });
+    if (booking.patientId !== patientId) {
+      await audit(AuditOutcome.FAILURE, { reason: "NOT_OWN_BOOKING" });
+      throw new ForbiddenError("You can only reschedule your own bookings");
+    }
+
+    const moved = await this.repo.rescheduleAtomic({
+      consultationId: bookingId,
+      newSlotId: input.newSlotId,
+      now: this.clock.now(),
+    });
+
+    await invalidateSearchCache("booking rescheduled");
+    if (moved.expired) {
+      await this.lifecycle.auditCancellation(
+        moved.expired,
+        { userId: null, role: "SYSTEM" },
+        EXPIRY_REASON,
+        { correlationId: meta.correlationId },
+      );
+    }
+    await audit(AuditOutcome.SUCCESS, {
+      fromSlotId: moved.from.slotId,
+      fromStartTime: moved.from.startTime.toISOString(),
+      toSlotId: moved.to.slotId,
+      toStartTime: moved.to.startTime.toISOString(),
+      rescheduleCount: moved.rescheduleCount,
+    });
     return this.repo.findByIdOrThrow(bookingId);
   }
 }

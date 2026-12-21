@@ -107,12 +107,12 @@ export class DoctorsService {
   }
 
   /**
-   * The public profile. A doctor who is not verified does not exist for the
-   * public (QA-14): the same 404 as an unknown id, so it reveals nothing.
+   * The public profile. A doctor who is not verified, or whose account is
+   * deactivated, does not exist for the public (QA-14): the same 404 as an unknown id, so it reveals nothing.
    */
   async getPublicDoctor(id: string): Promise<DoctorRecord> {
     const doctor = await this.repo.findById(id);
-    if (!doctor || !doctor.isVerified) {
+    if (!doctor || !doctor.isVerified || !doctor.user.isActive) {
       throw new NotFoundError("Doctor", id);
     }
     return doctor;

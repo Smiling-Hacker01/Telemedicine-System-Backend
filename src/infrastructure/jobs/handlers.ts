@@ -26,6 +26,7 @@ export interface JobHandlerDeps {
   runBookingMaintenance: () => Promise<unknown>;
   cleanupExpiredUploads: () => Promise<unknown>;
   cleanupStaleTokens: () => Promise<unknown>;
+  generateSlots: () => Promise<unknown>;
 }
 
 export type JobHandler = (payload: unknown) => Promise<unknown>;
@@ -93,6 +94,10 @@ export function createJobHandlers(deps: JobHandlerDeps): JobHandlers {
     "auth.tokens.cleanup": async (payload) => {
       parsePayload("auth.tokens.cleanup", payload);
       return deps.cleanupStaleTokens();
+    },
+    "availability.generate": async (payload) => {
+      parsePayload("availability.generate", payload);
+      return deps.generateSlots();
     },
   };
 }

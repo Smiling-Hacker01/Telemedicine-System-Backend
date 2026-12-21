@@ -1,6 +1,6 @@
 /**
  * The background worker process (Phase 8): runs queued jobs (email, SMS)
- * and the recurring ones (booking maintenance, expired-upload cleanup).
+ * and the recurring ones (booking maintenance, clean-up, slot generation).
  * Start one or more next to the API: `node dist/worker.js`.
  */
 import {
@@ -29,6 +29,7 @@ import {
   startJobWorker,
 } from "./infrastructure/jobs/job-worker.js";
 import { runBookingMaintenance } from "./modules/bookings/booking-maintenance.js";
+import { scheduleTemplatesService } from "./modules/availability/templates.service.js";
 import { filesService } from "./modules/files/files.service.js";
 import { identityService } from "./modules/auth/identity.service.js";
 
@@ -42,6 +43,7 @@ async function main() {
     runBookingMaintenance: () => runBookingMaintenance(),
     cleanupExpiredUploads: () => filesService.cleanupExpiredUploads(),
     cleanupStaleTokens: () => identityService.cleanupStaleTokens(),
+    generateSlots: () => scheduleTemplatesService.generateAll(),
   });
 
   const queue = new BullMqJobQueue();

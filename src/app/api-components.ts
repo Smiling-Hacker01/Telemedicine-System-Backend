@@ -25,6 +25,9 @@ import {
   paymentSummarySchema,
 } from "../modules/consultations/consultations.dto.js";
 import { slotSchema } from "../modules/availability/availability.dto.js";
+import { scheduleTemplateSchema } from "../modules/availability/templates.dto.js";
+import { doctorSearchCardSchema } from "../modules/search/search.dto.js";
+import { specialtySchema } from "../modules/specialties/specialties.service.js";
 import {
   consultationPaymentSchema,
   initiatedPaymentSchema,
@@ -49,6 +52,9 @@ export const apiComponentSchemas: Record<string, ZodType> = {
   OwnDoctor: ownDoctorSchema,
   AdminDoctor: adminDoctorSchema,
   Slot: slotSchema,
+  ScheduleTemplate: scheduleTemplateSchema,
+  DoctorSearchCard: doctorSearchCardSchema,
+  Specialty: specialtySchema,
   PatientSummary: patientSummarySchema,
   PaymentSummary: paymentSummarySchema,
   Consultation: consultationSchema,

@@ -32,6 +32,7 @@ export const JOB_PAYLOADS = {
   "bookings.maintenance": z.object({}).strict(),
   "files.cleanup": z.object({}).strict(),
   "auth.tokens.cleanup": z.object({}).strict(),
+  "availability.generate": z.object({}).strict(),
 } as const;
 
 export type JobName = keyof typeof JOB_PAYLOADS;
@@ -57,6 +58,8 @@ export const RETRY_BASE_DELAY_MS = 5000;
 export const FILES_CLEANUP_INTERVAL_SEC = 300;
 /** Deletes emailed tokens (verification, reset) a day after they lapse. */
 export const TOKENS_CLEANUP_INTERVAL_SEC = 3600;
+/** Turns schedule templates into slots; 14 days ahead, so a lost run is harmless. */
+export const SLOT_GENERATION_INTERVAL_SEC = 24 * 3600;
 
 /**
  * A job id names a unit of work so it is queued once (for example

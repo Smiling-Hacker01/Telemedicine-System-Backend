@@ -107,6 +107,17 @@ enum VerificationRequestStatus {
   REJECTED
 }
 
+/// Day of a weekly schedule template (Phase 10), in the template's time zone.
+enum Weekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
 model User {
   id                  String    @id @default(uuid()) @db.Uuid
   email               String    @unique @db.VarChar(255)
@@ -187,6 +198,7 @@ model Doctor {
   consultations        Consultation[]              @relation("DoctorConsultations")
   prescriptions        Prescription[]              @relation("DoctorPrescriptions")
   verificationRequests DoctorVerificationRequest[]
+  scheduleTemplates    ScheduleTemplate[]
 
   @@index([userId])
   @@index([isVerified])
@@ -196,23 +208,73 @@ model Doctor {
 }
 
 model AvailabilitySlot {
-  id        String     @id @default(uuid()) @db.Uuid
-  doctorId  String     @db.Uuid
-  startTime DateTime   @db.Timestamptz(6)
-  endTime   DateTime   @db.Timestamptz(6)
-  status    SlotStatus @default(AVAILABLE)
-  heldUntil DateTime?  @db.Timestamptz(6)
-  createdAt DateTime   @default(now()) @db.Timestamptz(6)
-  updatedAt DateTime   @updatedAt @db.Timestamptz(6)
+  id             String     @id @default(uuid()) @db.Uuid
+  doctorId       String     @db.Uuid
+  startTime      DateTime   @db.Timestamptz(6)
+  endTime        DateTime   @db.Timestamptz(6)
+  status         SlotStatus @default(AVAILABLE)
+  heldUntil      DateTime?  @db.Timestamptz(6)
+  /// The weekly template that generated this slot; NULL for slots the doctor
+  /// opened by hand (Phase 10).
+  templateId     String?    @db.Uuid
+  /// When the doctor cancelled this slot themselves. NULL on a CANCELLED slot
+  /// means a template change withdrew it, so generation may re-open it.
+  cancelledAt    DateTime?  @db.Timestamptz(6)
+  /// Booked, but no longer part of its template: when the booking lets go of
+  /// it, it is withdrawn instead of re-opened.
+  closeOnRelease Boolean    @default(false)
+  createdAt      DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime   @updatedAt @db.Timestamptz(6)
 
-  doctor        Doctor         @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  doctor        Doctor            @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  template      ScheduleTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
   /// Every booking ever made for this slot; at most one is active (activeSlotId).
   consultations Consultation[]
 
   @@unique([doctorId, startTime, endTime])
   @@index([doctorId, status, startTime])
   @@index([status, startTime])
+  @@index([templateId, startTime])
   @@map("availability_slots")
+}
+
+/// A doctor's weekly working hours (Phase 10). The worker turns each template
+/// into open slots two weeks ahead. Times are minutes after local midnight in
+/// `timezone` (endMinute may be 1440, the next midnight).
+model ScheduleTemplate {
+  id                  String    @id @default(uuid()) @db.Uuid
+  doctorId            String    @db.Uuid
+  weekday             Weekday
+  startMinute         Int
+  endMinute           Int
+  slotDurationMinutes Int
+  bufferMinutes       Int
+  timezone            String    @db.VarChar(64)
+  /// First and last local date it applies to (inclusive); no end when NULL.
+  effectiveFrom       DateTime  @db.Date
+  effectiveTo         DateTime? @db.Date
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
+
+  doctor Doctor             @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  slots  AvailabilitySlot[]
+
+  @@index([doctorId, weekday])
+  @@map("schedule_templates")
+}
+
+/// The specialties offered to patients as search filters (Phase 10). Reference
+/// data: rows come from migrations.
+model Specialty {
+  id          String   @id @default(uuid()) @db.Uuid
+  slug        String   @unique @db.VarChar(100)
+  name        String   @unique @db.VarChar(100)
+  description String?  @db.VarChar(500)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  @@map("specialties")
 }
 
 model Consultation {
@@ -230,6 +292,8 @@ model Consultation {
   consultationType       ConsultationType   @default(VIDEO)
   scheduledStartTime     DateTime           @db.Timestamptz(6)
   scheduledEndTime       DateTime           @db.Timestamptz(6)
+  /// How often the patient moved this booking (at most 2, decision D10).
+  rescheduleCount        Int                @default(0)
   actualStartTime        DateTime?          @db.Timestamptz(6)
   actualEndTime          DateTime?          @db.Timestamptz(6)
   meetingLink            String?            @db.VarChar(500)
