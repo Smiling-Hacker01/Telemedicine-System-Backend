@@ -164,6 +164,7 @@ export class TestData {
     doctor: Doctor;
     slot: AvailabilitySlot;
     status?: ConsultationStatus;
+    consultationType?: ConsultationType;
     paymentStatus?: PaymentStatus;
     /** Plaintext; stored encrypted, as the booking service stores it. */
     notes?: string;
@@ -188,7 +189,7 @@ export class TestData {
         activeSlotId: active ? opts.slot.id : null,
         paymentDueAt: opts.paymentDueAt,
         status,
-        consultationType: ConsultationType.VIDEO,
+        consultationType: opts.consultationType ?? ConsultationType.VIDEO,
         scheduledStartTime: opts.slot.startTime,
         scheduledEndTime: opts.slot.endTime,
         actualEndTime: opts.actualEndTime,

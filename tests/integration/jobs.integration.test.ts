@@ -75,6 +75,7 @@ async function harness(
       cleanupExpiredUploads: async () => ({ expired: 0 }),
       cleanupStaleTokens: async () => 0,
       generateSlots: async () => 0,
+      closeVideoRoom: async () => 0,
       ...deps,
     }),
     onDeadLetter: (d) => deadLetters.push(d),
@@ -350,6 +351,7 @@ describe("the process-wide queue", () => {
         cleanupExpiredUploads: async () => 0,
         cleanupStaleTokens: async () => 0,
         generateSlots: async () => 0,
+        closeVideoRoom: async () => 0,
       }),
     );
     expect(setJobQueue(inline)).toBeNull();

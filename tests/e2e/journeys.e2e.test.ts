@@ -20,6 +20,11 @@ import {
 } from "../helpers/index.js";
 import { expireUnpaidBookings } from "../../src/modules/bookings/booking-maintenance.js";
 import { deleteStoredObjects, uploadPdf } from "../helpers/storage.js";
+import {
+  livekit,
+  sendCallEvent,
+  validateRoomToken,
+} from "../helpers/livekit.js";
 import { getObjectStorage } from "../../src/infrastructure/storage/object-storage.js";
 
 describe("E2E journeys", () => {
@@ -767,5 +772,110 @@ describe("E2E journeys", () => {
       status: "SCHEDULED",
       patientId: expect.any(String),
     });
+  });
+
+  it("J8 the visit: book → pay → intake → report → both join the call → chat → complete → history", async () => {
+    const { user: doctorUser, doctor } = await data.createDoctor();
+    const patientUser = await data.createPatient();
+    uploaders.add(patientUser.id);
+    const patient = accessTokenFor(patientUser);
+    const doc = accessTokenFor(doctorUser);
+    const slot = await data.createSlot({
+      doctorId: doctor.id,
+      startsInMinutes: 5,
+    });
+    const booked = await call("POST", "/bookings", {
+      token: patient,
+      payload: { slotId: slot.id, consultationType: "VIDEO" },
+    });
+    const { id, meetingLink } = booked.json().data.consultation;
+    expect(meetingLink).toMatch(new RegExp(`/consultations/${id}$`));
+    const visit = `/consultations/${id}`;
+
+    // Nothing is open until it is paid for.
+    const early = await call("POST", `${visit}/room-token`, { token: patient });
+    expect(early.json().errors.reason).toBe("NOT_CONFIRMED");
+    const intent = await call("POST", "/payments/initiate", {
+      token: patient,
+      payload: { consultationId: id },
+    });
+    await call(
+      "POST",
+      intent.json().data.sandboxCompleteUrl.replace("/api/v1", ""),
+      { token: patient, payload: { outcome: "success" } },
+    );
+
+    // The patient prepares; the doctor reads it.
+    const intake = await call("POST", `${visit}/intake`, {
+      token: patient,
+      payload: {
+        symptoms: "Trouble sleeping",
+        duration: "2 weeks",
+        currentMedicines: [],
+        allergies: ["Peanuts"],
+      },
+    });
+    expect(intake.statusCode).toBe(201);
+    const fileId = await uploadPdf(app, `Bearer ${patient}`, {
+      purpose: "consultation-attachment",
+    });
+    const shared = await call("POST", `${visit}/attachments`, {
+      token: patient,
+      payload: { fileId },
+    });
+    const attachmentId = shared.json().data.attachment.id;
+    const form = await call("GET", `${visit}/intake`, { token: doc });
+    expect(form.json().data.intake.allergies).toEqual(["Peanuts"]);
+    const link = await call(
+      "GET",
+      `${visit}/attachments/${attachmentId}/download`,
+      { token: doc },
+    );
+    expect((await fetch(link.json().data.download.url)).status).toBe(200);
+
+    // Both get into the call: the consultation starts by itself.
+    for (const [token, user] of [
+      [patient, patientUser],
+      [doc, doctorUser],
+    ] as const) {
+      const access = await call("POST", `${visit}/room-token`, { token });
+      expect(await validateRoomToken(access.json().data.room.token)).toBe(200);
+      await sendCallEvent(app, {
+        event: "participant_joined",
+        room: id,
+        identity: user.id,
+        sid: `PA_${user.id.slice(0, 8)}`,
+      });
+    }
+    const during = await call("GET", visit, { token: patient });
+    expect(during.json().data.consultation).toMatchObject({
+      status: "IN_PROGRESS",
+      hasIntake: true,
+    });
+
+    // A word in the chat, then it is over: no more messages, history stays.
+    const say = (token: string, body: string) =>
+      call("POST", `${visit}/messages`, {
+        token,
+        payload: { clientMessageId: `j8-${uniqueTag()}`, body },
+      });
+    expect((await say(doc, "Try warm milk at night")).statusCode).toBe(201);
+    const done = await call("PATCH", `${visit}/status`, {
+      token: doc,
+      payload: { status: "COMPLETED" },
+    });
+    expect(done.statusCode).toBe(200);
+    expect((await say(patient, "Thank you")).statusCode).toBe(409);
+    const messages = await call("GET", `${visit}/messages`, { token: patient });
+    expect(
+      messages.json().data.messages.map((m: { body: string }) => m.body),
+    ).toEqual(["Try warm milk at night"]);
+    const history = await call(
+      "GET",
+      `/doctors/me/patients/${patientUser.id}/history`,
+      { token: doc },
+    );
+    expect(history.json().data).toMatchObject([{ id, status: "COMPLETED" }]);
+    await livekit().deleteRoom(id);
   });
 });

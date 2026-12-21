@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import { ConsultationStatus, type User } from "@prisma/client";
 import { prisma } from "../../src/config/database.js";
+import { encryptData } from "../../src/shared/security/crypto.js";
 import {
   authHeader,
   buildTestApp,
@@ -68,6 +69,7 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
   let consultationId: string;
   let bookingReference: string;
   let fileId: string;
+  let attachmentId: string;
   let specialty: string;
   let ownRequestId: string;
   let queuedRequestId: string;
@@ -77,6 +79,8 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     advice: `Advice-${tag}`,
     notes: `BookingNote-${tag}`,
     clinicalNotes: `ClinicalNote-${tag}`,
+    message: `ChatMessage-${tag}`,
+    intake: `IntakeAnswer-${tag}`,
   };
   const personal = {
     phone: `+91-90${tag.slice(0, 8).replace(/\D/g, "7").padEnd(8, "7")}`,
@@ -171,6 +175,37 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
       })
     ).id;
 
+    // Phase 11: the consultation's file, chat and intake form.
+    attachmentId = (
+      await prisma.consultationAttachment.create({
+        data: { consultationId, fileId, uploadedById: users.patient.id },
+      })
+    ).id;
+    await prisma.consultationMessage.create({
+      data: {
+        consultationId,
+        seq: 1,
+        senderId: users.patient.id,
+        clientMessageId: `scan-${tag}`,
+        body: encryptData(PHI.message),
+      },
+    });
+    await prisma.consultationIntake.create({
+      data: {
+        consultationId,
+        payload: encryptData(
+          JSON.stringify({
+            symptoms: PHI.intake,
+            duration: "2 days",
+            currentMedicines: [],
+            allergies: [],
+            notes: null,
+          }),
+        ),
+        submittedAt: new Date(),
+      },
+    });
+
     const issued = await app.inject({
       method: "POST",
       url: "/api/v1/prescriptions/",
@@ -211,6 +246,16 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     "/api/v1/bookings/:id": () => `/api/v1/bookings/${consultationId}`,
     "/api/v1/consultations/:id": () =>
       `/api/v1/consultations/${consultationId}`,
+    "/api/v1/consultations/:id/messages": () =>
+      `/api/v1/consultations/${consultationId}/messages`,
+    "/api/v1/consultations/:id/attachments": () =>
+      `/api/v1/consultations/${consultationId}/attachments`,
+    "/api/v1/consultations/:id/attachments/:attachmentId/download": () =>
+      `/api/v1/consultations/${consultationId}/attachments/${attachmentId}/download`,
+    "/api/v1/consultations/:id/intake": () =>
+      `/api/v1/consultations/${consultationId}/intake`,
+    "/api/v1/doctors/me/patients/:patientId/history": () =>
+      `/api/v1/doctors/me/patients/${users.patient.id}/history`,
     "/api/v1/prescriptions/consultation/:consultationId": () =>
       `/api/v1/prescriptions/consultation/${consultationId}`,
     "/api/v1/payments/consultation/:consultationId": () =>
@@ -250,7 +295,10 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
       "/api/v1/bookings/:id",
       "/api/v1/bookings/by-reference/:reference",
       "/api/v1/consultations/:id",
+      "/api/v1/doctors/me/patients/:patientId/history",
     ]),
+    message: new Set(["/api/v1/consultations/:id/messages"]),
+    intake: new Set(["/api/v1/consultations/:id/intake"]),
   };
 
   /** The caller's own account: everything personal is theirs to see. */
@@ -343,6 +391,14 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
         for (const v of [PHI.notes, PHI.clinicalNotes]) {
           if (res.body.includes(v) && !PHI_ROUTES.notes.has(route)) {
             findings.push(`${where}: consultation notes`);
+          }
+        }
+        for (const kind of ["message", "intake"] as const) {
+          if (!res.body.includes(PHI[kind])) continue;
+          // For the two parties only, not even an administrator.
+          const party = role === "patient" || role === "doctor";
+          if (!PHI_ROUTES[kind].has(route) || !party) {
+            findings.push(`${where}: ${kind}`);
           }
         }
       }

@@ -484,6 +484,100 @@ if [[ "${SMOKE_PHASE:-0}" -ge 10 ]]; then
   fi
 fi
 
+# chat_exchange WS_PATH_A WS_PATH_B: A greets, B must hear it; prints "ok" or
+# what went wrong. Needs Node 22 (built-in WebSocket).
+chat_exchange() {
+  node -e '
+    const [base, a, b] = process.argv.slice(1);
+    const url = (p) => base.replace(/^http/, "ws") + p;
+    const text = "smoke " + Date.now();
+    const A = new WebSocket(url(a)), B = new WebSocket(url(b));
+    const end = (m) => { console.log(m); process.exit(0); };
+    setTimeout(() => end("timed out"), 10000);
+    let ready = 0;
+    const onReady = () => {
+      if (++ready === 2) A.send(JSON.stringify({ type: "message", clientMessageId: "smoke-" + Date.now(), body: text }));
+    };
+    for (const s of [A, B]) {
+      s.onclose = (e) => end("closed " + e.code);
+      s.onmessage = (e) => {
+        const f = JSON.parse(e.data);
+        if (f.type === "ready") onReady();
+        if (s === B && f.type === "message" && f.message.body === text) end("ok");
+      };
+    }' "$BASE_URL" "$1" "$2"
+}
+# ws_close_code WS_PATH: the code the server closes the socket with.
+ws_close_code() {
+  node -e '
+    const s = new WebSocket(process.argv[1].replace(/^http/, "ws"));
+    s.onclose = (e) => { console.log(e.code); process.exit(0); };
+    setTimeout(() => { console.log("open"); process.exit(0); }, 5000);' "$BASE_URL$1"
+}
+
+# Phase 11 checks: the visit itself (seeded doctor; needs LiveKit and storage)
+if [[ "${SMOKE_PHASE:-0}" -ge 11 ]]; then
+  nobody=/api/v1/consultations/00000000-0000-4000-8000-000000000000
+  check "a room token needs JWT" 401 POST "$nobody/room-token"
+  check "a chat ticket needs JWT" 401 POST "$nobody/chat-ticket"
+  check "an unsigned video webhook is 401" 401 POST /api/v1/webhooks/livekit '{"event":"room_started"}'
+  [[ "$(ws_close_code "/ws/consultations/00000000-0000-4000-8000-000000000000?ticket=nope")" == 4401 ]] && pass "a socket without a valid ticket closes with 4401" || fail "ticketless socket"
+
+  call POST /api/v1/auth/login "" '{"email":"dr.sharma@amrutam.co.in","password":"AmrutamSecure2026!"}'
+  drtok=$(echo "$BODY" | json ".data.tokens?.accessToken")
+  if [[ -z "$drtok" ]]; then
+    echo "SKIP  the visit: the seeded doctor cannot log in"
+  else
+    at=$(node -e 'const t=Date.now()+4*6e4;console.log(JSON.stringify({startTime:new Date(t).toISOString(),endTime:new Date(t+18e5).toISOString()}))')
+    call POST /api/v1/availability/ "$drtok" "$at"
+    expect_code "a slot in four minutes" 201
+    slot=$(echo "$BODY" | json ".data.slot.id")
+    visitor=$(register visit)
+    call POST /api/v1/bookings/ "$visitor" "{\"slotId\":\"$slot\",\"consultationType\":\"VIDEO\"}"
+    visit="/api/v1/consultations/$(echo "$BODY" | json ".data.consultation.id")"
+    call POST "$visit/room-token" "$visitor"
+    [[ "$CODE" == 409 && "$(echo "$BODY" | json ".errors.reason")" == NOT_CONFIRMED ]] && pass "no call before payment (409)" || fail "unpaid call: $CODE ${BODY:0:160}"
+    call POST "$visit/intake" "$visitor" '{"symptoms":"Smoke test cough","duration":"2 days","currentMedicines":[],"allergies":[]}'
+    expect_code "the patient sends the intake form" 201
+    call POST "$visit/intake" "$visitor" '{"symptoms":"Smoke test cough","duration":"2 days","currentMedicines":[],"allergies":[]}'
+    expect_code "only once" 409
+    call GET "$visit/intake" "$drtok"
+    [[ "$(echo "$BODY" | json ".data.intake.duration")" == "2 days" ]] && pass "the doctor reads it" || fail "intake: $CODE ${BODY:0:160}"
+    call POST /api/v1/payments/initiate "$visitor" "{\"consultationId\":\"${visit##*/}\"}"
+    sandbox=$(echo "$BODY" | json ".data.sandboxCompleteUrl")
+    if [[ -z "$sandbox" ]]; then
+      echo "SKIP  call and chat: the server has no sandbox to pay with"
+    else
+      call POST "$sandbox" "$visitor" '{"outcome":"success"}'
+      call POST "$visit/room-token" "$visitor"
+      expect_code "the patient gets a room token" 200
+      lk=$(echo "$BODY" | json ".data.room.url"); room=$(echo "$BODY" | json ".data.room.token")
+      lk_says() { curl -s -o /dev/null -w "%{http_code}" "${lk/#ws/http}/rtc/validate?access_token=$room"; }
+      [[ "$(lk_says)" == 200 ]] && pass "the media server accepts it" || fail "room token refused: $(lk_says)"
+      call POST "$visit/room-token" "$(register peeper)"
+      expect_code "a stranger is 403" 403
+      call POST "$visit/chat-ticket" "$visitor"; wa=$(echo "$BODY" | json ".data.path")
+      call POST "$visit/chat-ticket" "$drtok"; wb=$(echo "$BODY" | json ".data.path")
+      said=$(chat_exchange "$wa" "$wb")
+      [[ "$said" == ok ]] && pass "a chat message reaches the other party" || fail "chat: $said"
+      [[ "$(ws_close_code "$wa")" == 4401 ]] && pass "a chat ticket works once" || fail "ticket reuse"
+      call GET "$visit/messages" "$drtok"
+      [[ "$(echo "$BODY" | json ".data.messages[0].seq")" == 1 ]] && pass "and is in the history" || fail "history: $CODE ${BODY:0:160}"
+      call PATCH "$visit/status" "$drtok" '{"status":"IN_PROGRESS"}'
+      call PATCH "$visit/status" "$drtok" '{"status":"COMPLETED"}'
+      expect_code "the doctor completes the visit" 200
+      gone=""
+      for _ in $(seq 1 50); do gone=$(lk_says); [[ "$gone" == 404 ]] && break; sleep 0.2; done
+      [[ "$gone" == 404 ]] && pass "the worker closed the call: the old token is useless" || fail "room still open: $gone"
+      call POST "$visit/messages" "$visitor" '{"clientMessageId":"smoke-late-1","body":"too late"}'
+      expect_code "no messages after the end" 409
+      call GET "$visit" "$drtok"; pid=$(echo "$BODY" | json ".data.consultation.patientId")
+      call GET "/api/v1/doctors/me/patients/$pid/history" "$drtok"
+      [[ "$(echo "$BODY" | json ".meta.total")" == 1 ]] && pass "the doctor's history with the patient" || fail "patient history: $CODE ${BODY:0:160}"
+    fi
+  fi
+fi
+
 echo
 if [[ $failures -eq 0 ]]; then echo "Smoke: all checks passed"; else echo "Smoke: $failures check(s) failed"; fi
 exit $failures
