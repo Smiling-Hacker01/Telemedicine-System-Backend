@@ -107,6 +107,10 @@ if [[ "${SMOKE_PHASE:-0}" -ge 3 ]]; then
   register() {
     local address="smoke.$1.$(date +%s).$RANDOM@example.com" token
     call POST /api/v1/auth/register "" "{\"email\":\"$address\",\"password\":\"SmokePass1!\",\"firstName\":\"Smoke\",\"lastName\":\"Test\"}"
+    if [[ "$CODE" == 429 ]]; then # sign-ups are limited per minute: wait, then try once more
+      sleep "$(grep -i '^retry-after:' "$tmp_head" | tr -dc '0-9')"
+      call POST /api/v1/auth/register "" "{\"email\":\"$address\",\"password\":\"SmokePass1!\",\"firstName\":\"Smoke\",\"lastName\":\"Test\"}"
+    fi
     token=$(echo "$BODY" | json ".data.tokens.accessToken")
     verify_email "$address"
     echo "$token"
@@ -418,6 +422,66 @@ if [[ "${SMOKE_PHASE:-0}" -ge 9 ]]; then
   expect_code "a reset ends existing sessions" 401
   call POST /api/v1/auth/login "" "{\"email\":\"$patmail\",\"password\":\"SmokePass2!new\"}"
   expect_code "sign in with the new password" 200
+fi
+
+# Phase 10 checks: scheduling (uses the seeded doctor; cleans up after itself)
+if [[ "${SMOKE_PHASE:-0}" -ge 10 ]]; then
+  call GET /api/v1/specialties
+  [[ "$(echo "$BODY" | json ".data.specialties.some(s=>s.slug==='ayurveda')")" == "true" ]] && pass "the specialties catalogue is public" || fail "specialties: $CODE ${BODY:0:160}"
+  check "templates need JWT" 401 GET /api/v1/availability/templates
+  check "booking by reference needs JWT" 401 GET /api/v1/bookings/by-reference/AMR-20260101-ABCDEFGH
+  call GET "/api/v1/search/doctors?limit=1"
+  [[ "$(echo "$BODY" | json ".data[0].nextAvailableSlot===undefined")" == "false" ]] && pass "search cards carry nextAvailableSlot" || fail "search card: ${BODY:0:200}"
+
+  call POST /api/v1/auth/login "" '{"email":"dr.sharma@amrutam.co.in","password":"AmrutamSecure2026!"}'
+  drtok=$(echo "$BODY" | json ".data.tokens?.accessToken")
+  if [[ -z "$drtok" ]]; then
+    echo "SKIP  schedule template: the seeded doctor cannot log in"
+  else
+    # Three days ahead, late evening: clear of the seeded slots.
+    wd=$(node -e 'console.log(["SUNDAY","MONDAY","TUESDAY","WEDNESDAY","THURSDAY","FRIDAY","SATURDAY"][new Date(Date.now()+3*864e5+198e5).getUTCDay()])')
+    call POST /api/v1/availability/templates "$drtok" "{\"weekday\":\"$wd\",\"startTime\":\"21:00\",\"endTime\":\"23:00\",\"slotDurationMinutes\":30,\"bufferMinutes\":0,\"timezone\":\"Asia/Kolkata\"}"
+    expect_code "create a weekly template" 201
+    tid=$(echo "$BODY" | json ".data.template.id")
+    [[ "$(echo "$BODY" | json ".data.slots.created+o.data.slots.reactivated")" == "8" ]] && pass "two weeks of slots open at once" || fail "template slots: ${BODY:0:300}"
+    call POST /api/v1/availability/templates "$drtok" "{\"weekday\":\"$wd\",\"startTime\":\"22:00\",\"endTime\":\"23:30\",\"timezone\":\"Asia/Kolkata\"}"
+    expect_code "an overlapping template is 409" 409
+    call GET /api/v1/doctors/me/profile "$drtok"
+    drid=$(echo "$BODY" | json ".data.doctor.id")
+    from=$(node -e 'console.log(new Date(Date.now()+3*864e5+198e5).toISOString().slice(0,10)+"T21:00:00%2B05:30")')
+    call GET "/api/v1/availability/?doctorId=$drid&startDate=$from&limit=3"
+    s1=$(echo "$BODY" | json ".data[0].id"); s2=$(echo "$BODY" | json ".data[1].id"); s3=$(echo "$BODY" | json ".data[2].id")
+    mover=$(register move)
+    call POST /api/v1/bookings/ "$mover" "{\"slotId\":\"$s1\"}"
+    expect_code "book a generated slot" 201
+    cid=$(echo "$BODY" | json ".data.consultation.id"); ref=$(echo "$BODY" | json ".data.consultation.bookingReference")
+    call POST "/api/v1/bookings/$cid/reschedule" "$mover" "{\"newSlotId\":\"$s2\"}"
+    [[ "$CODE" == 409 && "$(echo "$BODY" | json ".errors.reason")" == "NOT_SCHEDULED" ]] && pass "an unpaid booking can't be rescheduled (409)" || fail "unpaid reschedule: $CODE ${BODY:0:160}"
+    call POST /api/v1/payments/initiate "$mover" "{\"consultationId\":\"$cid\"}"
+    sandbox=$(echo "$BODY" | json ".data.sandboxCompleteUrl")
+    if [[ -z "$sandbox" ]]; then
+      echo "SKIP  reschedule: the server has no sandbox to pay with"
+    else
+      call POST "$sandbox" "$mover" '{"outcome":"success"}'
+      call POST "/api/v1/bookings/$cid/reschedule" "$mover" "{\"newSlotId\":\"$s2\"}"
+      expect_code "reschedule" 200
+      [[ "$(echo "$BODY" | json ".data.consultation.payment.status")" == "SUCCESS" ]] && pass "the payment stays with the booking" || fail "payment after move: ${BODY:0:200}"
+      call POST "/api/v1/bookings/$cid/reschedule" "$mover" "{\"newSlotId\":\"$s3\"}"
+      expect_code "reschedule again" 200
+      call POST "/api/v1/bookings/$cid/reschedule" "$mover" "{\"newSlotId\":\"$s1\"}"
+      expect_code "a third move is 409" 409
+    fi
+    call GET "/api/v1/bookings/by-reference/$ref" "$mover"
+    [[ "$(echo "$BODY" | json ".data.consultation.id")" == "$cid" ]] && pass "find the booking by its reference" || fail "by reference: $CODE ${BODY:0:160}"
+    call GET "/api/v1/bookings/by-reference/$ref" "$(register nosy)"
+    expect_code "a stranger with the reference is 403" 403
+    call DELETE "/api/v1/availability/templates/$tid" "$drtok"
+    expect_code "delete the template" 200
+    call GET "/api/v1/bookings/$cid" "$mover"
+    [[ "$(echo "$BODY" | json ".data.consultation.slot.status")" == "BOOKED" ]] && pass "the booked slot survives the template" || fail "booked slot: ${BODY:0:200}"
+    call POST "/api/v1/bookings/$cid/cancel" "$mover" '{"cancellationReason":"Smoke test cleanup"}'
+    [[ "$(echo "$BODY" | json ".data.consultation.slot.status")" == "CANCELLED" ]] && pass "and closes when the booking is cancelled" || fail "freed slot: $CODE ${BODY:0:200}"
+  fi
 fi
 
 echo

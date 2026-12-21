@@ -544,6 +544,100 @@ describe("E2E journeys", () => {
     ).toBe(401);
   });
 
+  it("J7 scheduling: weekly template → search card → book → pay → reschedule → find by reference → template change", async () => {
+    const specialty = `J7Spec${uniqueTag()}`;
+    const { user: doctorUser, doctor } = await data.createDoctor({
+      specialties: [specialty],
+    });
+    const doctorToken = accessTokenFor(doctorUser);
+    const patient = accessTokenFor(await data.createPatient());
+
+    // The doctor works every Monday; two weeks of slots open at once.
+    const made = await call("POST", "/availability/templates", {
+      token: doctorToken,
+      payload: {
+        weekday: "MONDAY",
+        startTime: "10:00",
+        endTime: "12:00",
+        timezone: "Asia/Kolkata",
+        // Not today, so the test never runs inside the working hours.
+        effectiveFrom: new Date(Date.now() + 2 * 86_400_000)
+          .toISOString()
+          .slice(0, 10),
+      },
+    });
+    expect(made.statusCode).toBe(201);
+    const templateId = made.json().data.template.id;
+
+    // The search card shows the first of them; the patient books it and pays.
+    const card = (
+      await call("GET", `/search/doctors?specialty=${specialty}`)
+    ).json().data[0];
+    const slots = (
+      await call("GET", `/availability?doctorId=${doctor.id}`)
+    ).json().data;
+    expect(slots).toHaveLength(made.json().data.slots.created);
+    expect(card.nextAvailableSlot.id).toBe(slots[0].id);
+    const booked = await call("POST", "/bookings", {
+      token: patient,
+      payload: { slotId: card.nextAvailableSlot.id },
+    });
+    expect(booked.statusCode).toBe(201);
+    const { id, bookingReference } = booked.json().data.consultation;
+    const move = (newSlotId: string) =>
+      call("POST", `/bookings/${id}/reschedule`, {
+        token: patient,
+        payload: { newSlotId },
+      });
+    expect((await move(slots[1].id)).json().errors.reason).toBe(
+      "NOT_SCHEDULED",
+    );
+    const intent = await call("POST", "/payments/initiate", {
+      token: patient,
+      payload: { consultationId: id },
+    });
+    await call(
+      "POST",
+      intent.json().data.sandboxCompleteUrl.replace("/api/v1", ""),
+      { token: patient, payload: { outcome: "success" } },
+    );
+
+    // Moved to the second slot, still paid; the first is on the card again.
+    expect((await move(slots[1].id)).statusCode).toBe(200);
+    const again = (
+      await call("GET", `/search/doctors?specialty=${specialty}`)
+    ).json().data[0];
+    expect(again.nextAvailableSlot.id).toBe(slots[0].id);
+    const found = await call(
+      "GET",
+      `/bookings/by-reference/${bookingReference}`,
+      { token: doctorToken },
+    );
+    expect(found.json().data.consultation).toMatchObject({
+      id,
+      status: "SCHEDULED",
+      slotId: slots[1].id,
+      rescheduleCount: 1,
+      payment: { status: "SUCCESS" },
+    });
+
+    // The doctor moves to the afternoon: the booking stays where it is.
+    const changed = await call(
+      "PATCH",
+      `/availability/templates/${templateId}`,
+      {
+        token: doctorToken,
+        payload: { startTime: "14:00", endTime: "16:00" },
+      },
+    );
+    expect(changed.json().data.slots.withdrawn).toBe(slots.length - 1);
+    const after = await call("GET", `/bookings/${id}`, { token: patient });
+    expect(after.json().data.consultation).toMatchObject({
+      status: "SCHEDULED",
+      slotId: slots[1].id,
+    });
+  });
+
   it("J6 attacker suite: self-register ADMIN, ticket as Bearer, cross-patient reads, webhook replay, cross-user idempotency key", async () => {
     // 1. Registering as an admin is refused.
     const asAdmin = await call("POST", "/auth/register", {

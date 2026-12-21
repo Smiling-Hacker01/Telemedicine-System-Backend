@@ -458,7 +458,7 @@ describe("Files API (Phase 8)", () => {
         delete: async () => {
           throw new Error("storage down");
         },
-      } as ObjectStorage;
+      } as unknown as ObjectStorage;
       const owner = await data.createPatient();
       const row = await prisma.fileUpload.create({
         data: {

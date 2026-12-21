@@ -66,6 +66,7 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
   let doctorId: string;
   let unverifiedDoctorId: string;
   let consultationId: string;
+  let bookingReference: string;
   let fileId: string;
   let specialty: string;
   let ownRequestId: string;
@@ -138,6 +139,19 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
       clinicalNotes: PHI.clinicalNotes,
     });
     consultationId = consultation.id;
+    bookingReference = consultation.bookingReference;
+    await prisma.scheduleTemplate.create({
+      data: {
+        doctorId,
+        weekday: "MONDAY",
+        startMinute: 540,
+        endMinute: 600,
+        slotDurationMinutes: 30,
+        bufferMinutes: 0,
+        timezone: "UTC",
+        effectiveFrom: new Date("2026-01-01"),
+      },
+    });
 
     // A finished upload of the patient (Phase 8): metadata and download link.
     fileId = (
@@ -190,6 +204,10 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     "/api/v1/doctors/me/profile": () => "/api/v1/doctors/me/profile",
     "/api/v1/availability": () => `/api/v1/availability?doctorId=${doctorId}`,
     "/api/v1/bookings/my-bookings": () => "/api/v1/bookings/my-bookings",
+    "/api/v1/bookings/by-reference/:reference": () =>
+      `/api/v1/bookings/by-reference/${bookingReference}`,
+    "/api/v1/availability/templates": () => "/api/v1/availability/templates",
+    "/api/v1/specialties": () => "/api/v1/specialties",
     "/api/v1/bookings/:id": () => `/api/v1/bookings/${consultationId}`,
     "/api/v1/consultations/:id": () =>
       `/api/v1/consultations/${consultationId}`,
@@ -230,6 +248,7 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     notes: new Set([
       "/api/v1/bookings/my-bookings",
       "/api/v1/bookings/:id",
+      "/api/v1/bookings/by-reference/:reference",
       "/api/v1/consultations/:id",
     ]),
   };

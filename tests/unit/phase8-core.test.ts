@@ -449,6 +449,7 @@ describe("job handlers", () => {
       runBookingMaintenance: noop,
       cleanupExpiredUploads: noop,
       cleanupStaleTokens: noop,
+      generateSlots: noop,
     });
   const email = {
     to: "asha@example.com",
@@ -504,7 +505,7 @@ describe("job handlers", () => {
       send: async () => Promise.reject(new Error("ECONNREFUSED")),
     };
     const sendEmail = handlers({ mailer: failing })["email.send"];
-    const err = await sendEmail(email).catch((e) => e);
+    const err = (await sendEmail(email).catch((e) => e)) as Error;
     expect(err).not.toBeInstanceOf(PermanentJobError);
     expect(err.message).toBe("ECONNREFUSED");
 
@@ -544,6 +545,7 @@ describe("inline job queue", () => {
           runBookingMaintenance: async () => 0,
           cleanupExpiredUploads: async () => 0,
           cleanupStaleTokens: async () => 0,
+          generateSlots: async () => 0,
         }),
         3,
       ),

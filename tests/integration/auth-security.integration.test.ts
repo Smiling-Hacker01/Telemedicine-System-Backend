@@ -390,7 +390,7 @@ describe("Auth security (Phase 2)", () => {
   describe("QA-10 recovery codes", () => {
     it("accepts lower-case and spaced input, and rejects a used code", async () => {
       const { user, recoveryCodes } = await data.createMfaUser();
-      const messy = ` ${recoveryCodes[0].toLowerCase().replace("-", " - ")} `;
+      const messy = ` ${recoveryCodes[0]!.toLowerCase().replace("-", " - ")} `;
       const first = await post("/mfa/recovery-login", {
         mfaTicket: await mfaTicketFor(user.email),
         recoveryCode: messy,
@@ -608,7 +608,7 @@ describe("Auth security (Phase 2)", () => {
         where: { userId: user.id },
       });
       expect(rows).toHaveLength(1);
-      expect(rows[0].tokenHash).not.toBe(tokens.refreshToken);
+      expect(rows[0]!.tokenHash).not.toBe(tokens.refreshToken);
     });
 
     it("revokes the whole family when a rotated token is reused", async () => {

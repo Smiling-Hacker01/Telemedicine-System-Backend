@@ -17,7 +17,6 @@ async function extractText(
   const task = pdfjs.getDocument({
     data: new Uint8Array(pdf),
     useSystemFonts: false,
-    isEvalSupported: false,
   });
   const doc = await task.promise;
   let text = "";
