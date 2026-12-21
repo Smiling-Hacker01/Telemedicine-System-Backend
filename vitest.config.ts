@@ -14,6 +14,7 @@ export default defineConfig({
     environment: 'node',
     env: { ...testEnv, NODE_ENV: 'test' },
     include: ['tests/**/*.test.ts', 'src/**/*.spec.ts'],
+    setupFiles: ['tests/setup/job-queue.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],

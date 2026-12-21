@@ -7,7 +7,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
 import {
   accessTokenFor,
+  authHeader,
   buildTestApp,
+  lastEmailedToken,
+  recordedEmails,
   signedWebhook,
   TEST_PASSWORD,
   TestData,
@@ -16,6 +19,8 @@ import {
   webhookSignature,
 } from "../helpers/index.js";
 import { expireUnpaidBookings } from "../../src/modules/bookings/booking-maintenance.js";
+import { deleteStoredObjects, uploadPdf } from "../helpers/storage.js";
+import { getObjectStorage } from "../../src/infrastructure/storage/object-storage.js";
 
 describe("E2E journeys", () => {
   let app: FastifyInstance;
@@ -33,11 +38,22 @@ describe("E2E journeys", () => {
       headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {},
     });
 
+  /** Follows the link in the verification email, as the user would. */
+  const confirmEmail = async (email: string) => {
+    const res = await call("POST", "/auth/verify-email", {
+      payload: { token: lastEmailedToken(email, "email-verification") },
+    });
+    expect(res.statusCode).toBe(200);
+  };
+  const uploaders = new Set<string>();
+
   beforeAll(async () => {
+    await getObjectStorage().ensureBucket();
     app = await buildTestApp();
   });
 
   afterAll(async () => {
+    await deleteStoredObjects([...uploaders]);
     await data.cleanup();
     await app.close();
   });
@@ -53,9 +69,10 @@ describe("E2E journeys", () => {
     const doctorToken = accessTokenFor(doctorUser);
 
     // Register.
+    const j1Email = `j1.${uniqueTag()}@test.amrutam.local`;
     const reg = await call("POST", "/auth/register", {
       payload: {
-        email: `j1.${uniqueTag()}@test.amrutam.local`,
+        email: j1Email,
         password: "J1-Journey-Pass1",
         firstName: "Jaya",
         lastName: "One",
@@ -75,6 +92,15 @@ describe("E2E journeys", () => {
       }),
     ]);
     expect(found.body).not.toContain(doctorUser.email);
+
+    // Booking needs a verified email (Phase 9); the link fixes that at once.
+    const early = await call("POST", "/bookings", {
+      token: patient,
+      payload: { slotId: slot.id, notes: "Acidity after meals" },
+    });
+    expect(early.statusCode).toBe(403);
+    expect(early.json().errorCode).toBe("EMAIL_NOT_VERIFIED");
+    await confirmEmail(j1Email);
 
     // Book with a reason for the visit, then pay through the sandbox.
     const booked = await call("POST", "/bookings", {
@@ -156,9 +182,10 @@ describe("E2E journeys", () => {
     const { doctor } = await data.createDoctor({ fee: 750 });
     const slot = await data.createSlot({ doctorId: doctor.id });
     const register = async (tag: string) => {
+      const email = `j2.${tag}.${uniqueTag()}@test.amrutam.local`;
       const res = await call("POST", "/auth/register", {
         payload: {
-          email: `j2.${tag}.${uniqueTag()}@test.amrutam.local`,
+          email,
           password: "J2-Journey-Pass1",
           firstName: "Jay",
           lastName: "Two",
@@ -166,6 +193,7 @@ describe("E2E journeys", () => {
       });
       expect(res.statusCode).toBe(201);
       data.trackUser(res.json().data.user.id);
+      await confirmEmail(email);
       return res.json().data.tokens.accessToken as string;
     };
     const alice = await register("a");
@@ -255,9 +283,10 @@ describe("E2E journeys", () => {
     const { doctor } = await data.createDoctor();
     const slot = await data.createSlot({ doctorId: doctor.id });
     const register = async (tag: string) => {
+      const email = `j3.${tag}.${uniqueTag()}@test.amrutam.local`;
       const res = await call("POST", "/auth/register", {
         payload: {
-          email: `j3.${tag}.${uniqueTag()}@test.amrutam.local`,
+          email,
           password: "J3-Journey-Pass1",
           firstName: "Jay",
           lastName: "Three",
@@ -265,6 +294,7 @@ describe("E2E journeys", () => {
       });
       expect(res.statusCode).toBe(201);
       data.trackUser(res.json().data.user.id);
+      await confirmEmail(email);
       return res.json().data.tokens.accessToken as string;
     };
     const first = await register("a");
@@ -315,9 +345,109 @@ describe("E2E journeys", () => {
     });
     expect(rebooked.statusCode).toBe(201);
   });
-  it.todo(
-    "J4 doctor onboarding: register → verify email → profile → submit credentials → admin approves → badge → visible in search",
-  );
+  it("J4 doctor onboarding: register → verify email → profile → submit credentials → admin approves → badge → visible in search", async () => {
+    const email = `j4.${uniqueTag()}@test.amrutam.local`;
+    const specialty = `J4Spec${uniqueTag()}`;
+    const reg = await call("POST", "/auth/register", {
+      payload: {
+        email,
+        password: "J4-Journey-Pass1",
+        firstName: "Asha",
+        lastName: "Four",
+        role: "DOCTOR",
+      },
+    });
+    expect(reg.statusCode).toBe(201);
+    const userId = reg.json().data.user.id as string;
+    data.trackUser(userId);
+    uploaders.add(userId);
+    const token = reg.json().data.tokens.accessToken as string;
+    const bearer = `Bearer ${token}`;
+
+    // Profile: not verified, so not public and not in search.
+    const profile = await call("POST", "/doctors/profile", {
+      token,
+      payload: {
+        licenseNumber: `J4-LIC-${uniqueTag()}`,
+        specialties: [specialty],
+        experienceYears: 8,
+        consultationFee: 900,
+      },
+    });
+    expect(profile.statusCode).toBe(201);
+    const doctorId = profile.json().data.doctor.id as string;
+    expect(profile.json().data.doctor.isVerified).toBe(false);
+    expect((await call("GET", `/doctors/${doctorId}`)).statusCode).toBe(404);
+
+    // Credentials: three documents and the registration details.
+    const [licenseFileId, degreeFileId, governmentIdFileId] = [
+      await uploadPdf(app, bearer, { filename: "licence.pdf" }),
+      await uploadPdf(app, bearer, { filename: "degree.pdf" }),
+      await uploadPdf(app, bearer, { filename: "aadhaar.pdf" }),
+    ];
+    const draft = await call("POST", "/doctors/me/verification-requests", {
+      token,
+      payload: {
+        registrationCouncil: "Central Council of Indian Medicine",
+        registrationYear: 2015,
+        licenseFileId,
+        degreeFileId,
+        governmentIdFileId,
+      },
+    });
+    expect(draft.statusCode).toBe(201);
+    const requestId = draft.json().data.request.id as string;
+
+    // Submitting needs a verified email first.
+    const submit = () =>
+      call("POST", `/doctors/me/verification-requests/${requestId}/submit`, {
+        token,
+      });
+    const early = await submit();
+    expect(early.statusCode).toBe(403);
+    expect(early.json().errorCode).toBe("EMAIL_NOT_VERIFIED");
+    await confirmEmail(email);
+    const submitted = await submit();
+    expect(submitted.statusCode).toBe(200);
+    expect(submitted.json().data.request.status).toBe("SUBMITTED");
+
+    // The admin sees it in the queue, reads a document, and approves.
+    const admin = await data.createAdmin();
+    const adminCall = (method: "GET" | "POST", url: string, payload?: object) =>
+      app.inject({
+        method,
+        url: `/api/v1${url}`,
+        headers: authHeader(admin),
+        payload,
+      });
+    const queue = await adminCall(
+      "GET",
+      `/admin/verification-requests?doctorId=${doctorId}`,
+    );
+    expect(queue.json().data).toEqual([
+      expect.objectContaining({ id: requestId, status: "SUBMITTED" }),
+    ]);
+    const link = await adminCall("GET", `/files/${licenseFileId}/download`);
+    expect(link.statusCode).toBe(200);
+    const approved = await adminCall(
+      "POST",
+      `/admin/verification-requests/${requestId}/approve`,
+      { note: "Registration checked with the council register" },
+    );
+    expect(approved.statusCode).toBe(200);
+
+    // The badge, the public profile, search, and the email.
+    const mine = await call("GET", "/doctors/me/profile", { token });
+    expect(mine.json().data.doctor.isVerified).toBe(true);
+    expect((await call("GET", `/doctors/${doctorId}`)).statusCode).toBe(200);
+    const found = await call("GET", `/search/doctors?specialty=${specialty}`);
+    expect(found.json().data.map((d: { id: string }) => d.id)).toEqual([
+      doctorId,
+    ]);
+    expect(recordedEmails(email).map((e) => e.template)).toContain(
+      "doctor-verification-approved",
+    );
+  });
 
   it("J5 MFA lifecycle: enable → logout → ticket rejected as Bearer → TOTP login → recovery login → code reuse rejected → refresh rotation → reuse detection", async () => {
     const email = `j5.${uniqueTag()}@test.amrutam.local`;
@@ -440,15 +570,17 @@ describe("E2E journeys", () => {
 
     // Victim and attacker, both real patients.
     const register = async (tag: string) => {
+      const email = `j6.${tag}.${uniqueTag()}@test.amrutam.local`;
       const res = await call("POST", "/auth/register", {
         payload: {
-          email: `j6.${tag}.${uniqueTag()}@test.amrutam.local`,
+          email,
           password: "J6-Journey-Pass1",
           firstName: "Jay",
           lastName: "Six",
         },
       });
       data.trackUser(res.json().data.user.id);
+      await confirmEmail(email);
       return res.json().data.tokens.accessToken as string;
     };
     const victim = await register("victim");

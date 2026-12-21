@@ -3,8 +3,11 @@
 # Usage: BASE_URL=http://localhost:3000 SMOKE_PHASE=3 scripts/smoke/smoke.sh
 # Each check prints PASS/FAIL; the script exits non-zero if any check fails.
 # Phase 3 checks create two patients and book/cancel one open slot (left open).
+# Booking needs a verified email (Phase 9), so from phase 3 on the worker must
+# be running and MAILPIT_URL must be the Mailpit it delivers to.
 set -u
 BASE_URL="${BASE_URL:-http://localhost:3000}"
+MAILPIT_URL="${MAILPIT_URL:-http://localhost:8026}"
 failures=0
 tmp_body=$(mktemp)
 tmp_head=$(mktemp)
@@ -49,6 +52,32 @@ expect_code() {
   if [[ "$CODE" == "$expected" ]]; then pass "$name ($CODE)"; else fail "$name: expected $expected, got $CODE ${BODY:0:160}"; fi
 }
 
+# mailed_token EMAIL PAGE: waits for the newest email to EMAIL that links to
+# PAGE (verify-email, reset-password) and prints the token in the link.
+mailed_token() {
+  node -e '
+    const [base, to, page] = process.argv.slice(1);
+    const re = new RegExp("/" + page + "\\?token=([A-Za-z0-9_-]{43})");
+    (async () => {
+      for (let i = 0; i < 100; i++) {
+        const q = encodeURIComponent("to:\"" + to + "\"");
+        const found = await (await fetch(base + "/api/v1/search?query=" + q)).json();
+        for (const m of found.messages) {
+          const msg = await (await fetch(base + "/api/v1/message/" + m.ID)).json();
+          const hit = re.exec(msg.Text);
+          if (hit) return console.log(hit[1]);
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+    })().catch(() => {});' "$MAILPIT_URL" "$1" "$2"
+}
+
+# verify_email EMAIL: follows the link in the verification email.
+verify_email() {
+  call POST /api/v1/auth/verify-email "" "{\"token\":\"$(mailed_token "$1" verify-email)\"}"
+  [[ "$CODE" == 200 ]] || echo "verify $1: $CODE ${BODY:0:160}" >&2
+}
+
 # Baseline checks (must pass at every phase)
 check "liveness"                 200 GET  /healthz
 check "readiness (db + redis)"   200 GET  /readyz
@@ -76,8 +105,11 @@ if [[ "${SMOKE_PHASE:-0}" -ge 3 ]]; then
   check "status change needs JWT" 401 PATCH /api/v1/consultations/00000000-0000-4000-8000-000000000000/status '{"status":"IN_PROGRESS"}'
 
   register() {
-    call POST /api/v1/auth/register "" "{\"email\":\"smoke.$1.$(date +%s).$RANDOM@example.com\",\"password\":\"SmokePass1!\",\"firstName\":\"Smoke\",\"lastName\":\"Test\"}"
-    echo "$BODY" | json ".data.tokens.accessToken"
+    local address="smoke.$1.$(date +%s).$RANDOM@example.com" token
+    call POST /api/v1/auth/register "" "{\"email\":\"$address\",\"password\":\"SmokePass1!\",\"firstName\":\"Smoke\",\"lastName\":\"Test\"}"
+    token=$(echo "$BODY" | json ".data.tokens.accessToken")
+    verify_email "$address"
+    echo "$token"
   }
   now=$(node -e 'console.log(new Date().toISOString())')
   later=$(node -e 'console.log(new Date(Date.now() + 30 * 864e5).toISOString())')
@@ -303,6 +335,89 @@ if [[ "${SMOKE_PHASE:-0}" -ge 8 ]]; then
   call POST /api/v1/files/uploads "$owner" '{"purpose":"doctor-verification","filename":"x.pdf","contentType":"application/pdf","sizeBytes":10}'
   expect_code "a patient cannot upload verification documents" 403
   rm -f "$pdf" "$got" "$txt"
+fi
+
+# Phase 9 checks: identity, self-verification, profile, user management
+if [[ "${SMOKE_PHASE:-0}" -ge 9 ]]; then
+  check "admin user list needs JWT" 401 GET /api/v1/admin/users
+  check "admin actions authenticate before validating" 401 POST /api/v1/admin/users/x/deactivate '{}'
+  check "a made-up link token is 400" 400 POST /api/v1/auth/verify-email "{\"token\":\"$(printf 'A%.0s' {1..43})\"}"
+  check "forgot password for an unknown address is 202" 202 POST /api/v1/auth/forgot-password '{"email":"nobody.smoke@example.com"}'
+
+  # A doctor signs up; nothing is possible before the email is verified.
+  docmail="smoke.doctor.$(date +%s).$RANDOM@example.com"
+  call POST /api/v1/auth/register "" "{\"email\":\"$docmail\",\"password\":\"SmokePass1!\",\"firstName\":\"Smoke\",\"lastName\":\"Doctor\",\"role\":\"DOCTOR\"}"
+  doctok=$(echo "$BODY" | json ".data.tokens.accessToken")
+  docuser=$(echo "$BODY" | json ".data.user.id")
+  call POST /api/v1/doctors/profile "$doctok" "{\"licenseNumber\":\"SMOKE-$RANDOM-$RANDOM\",\"specialties\":[\"Smoke\"],\"experienceYears\":3,\"consultationFee\":300}"
+  docid=$(echo "$BODY" | json ".data.doctor.id")
+  pdf=$(mktemp)
+  printf '%%PDF-1.4\n%% smoke document\n%%%%EOF\n' > "$pdf"
+  size=$(wc -c < "$pdf" | tr -d ' ')
+  files=()
+  for name in licence degree id; do
+    call POST /api/v1/files/uploads "$doctok" "{\"purpose\":\"doctor-verification\",\"filename\":\"$name.pdf\",\"contentType\":\"application/pdf\",\"sizeBytes\":$size}"
+    fid=$(echo "$BODY" | json ".data.file.id")
+    send_form "$pdf" application/pdf >/dev/null
+    call POST "/api/v1/files/$fid/complete" "$doctok"
+    files+=("$fid")
+  done
+  rm -f "$pdf"
+  call POST /api/v1/doctors/me/verification-requests "$doctok" "{\"registrationCouncil\":\"Smoke Council\",\"registrationYear\":2015,\"licenseFileId\":\"${files[0]}\",\"degreeFileId\":\"${files[1]}\",\"governmentIdFileId\":\"${files[2]}\"}"
+  expect_code "doctor drafts a verification request" 201
+  req=$(echo "$BODY" | json ".data.request.id")
+  call POST "/api/v1/doctors/me/verification-requests/$req/submit" "$doctok"
+  expect_code "submitting needs a verified email" 403
+  verify_email "$docmail"
+  expect_code "the emailed link verifies the address" 200
+  call POST "/api/v1/doctors/me/verification-requests/$req/submit" "$doctok"
+  expect_code "submit for review" 200
+  call POST /api/v1/doctors/me/verification-requests "$doctok" '{}'
+  expect_code "a second request while one is pending is 409" 409
+
+  # The seeded admin enrols in MFA, then reviews.
+  call POST /api/v1/auth/login "" '{"email":"admin@amrutam.co.in","password":"AmrutamSecure2026!"}'
+  admtok=$(echo "$BODY" | json ".data.tokens?.accessToken")
+  if [[ -z "$admtok" ]]; then
+    echo "SKIP  admin review: the seed admin is missing or already uses MFA"
+  else
+    call GET /api/v1/admin/users "$admtok"
+    expect_code "an admin without MFA is refused" 403
+    call POST /api/v1/auth/mfa/setup "$admtok" '{}'
+    code=$(echo "$BODY" | json ".data.secret" | node -e 'const O=require("otpauth");let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(new O.TOTP({secret:O.Secret.fromBase32(s.trim())}).generate()))')
+    call POST /api/v1/auth/mfa/verify "$admtok" "{\"token\":\"$code\"}"
+    admtok=$(echo "$BODY" | json ".data.tokens.accessToken")
+    call GET "/api/v1/admin/verification-requests?doctorId=$docid" "$admtok"
+    [[ "$(echo "$BODY" | json ".data[0]?.id")" == "$req" ]] && pass "the request is in the admin queue" || fail "admin queue: $CODE ${BODY:0:160}"
+    call GET "/api/v1/files/${files[0]}/download" "$admtok"
+    expect_code "the reviewer can open a document" 200
+    check "an unverified doctor is not public" 404 GET "/api/v1/doctors/$docid"
+    call POST "/api/v1/admin/verification-requests/$req/approve" "$admtok" '{}'
+    expect_code "approve" 200
+    check "an approved doctor is public" 200 GET "/api/v1/doctors/$docid"
+    call POST "/api/v1/admin/users/$docuser/deactivate" "$admtok" '{"reason":"Smoke test of deactivation"}'
+    expect_code "deactivate the account" 200
+    call GET /api/v1/auth/me "$doctok"
+    expect_code "a deactivated user's token stops working" 401
+  fi
+
+  # Patient profile and password reset.
+  patmail="smoke.reset.$(date +%s).$RANDOM@example.com"
+  call POST /api/v1/auth/register "" "{\"email\":\"$patmail\",\"password\":\"SmokePass1!\",\"firstName\":\"Smoke\",\"lastName\":\"Reset\"}"
+  pattok=$(echo "$BODY" | json ".data.tokens.accessToken")
+  call PATCH /api/v1/patients/me/profile "$pattok" '{"dateOfBirth":"1990-02-28","bloodGroup":"O_POSITIVE"}'
+  [[ "$(echo "$BODY" | json ".data.profile.dateOfBirth")" == "1990-02-28" ]] && pass "patient profile saves a calendar date" || fail "patient profile: $CODE ${BODY:0:160}"
+  call POST /api/v1/auth/forgot-password "" "{\"email\":\"$patmail\"}"
+  expect_code "forgot password is 202" 202
+  reset=$(mailed_token "$patmail" reset-password)
+  call POST /api/v1/auth/reset-password "" "{\"token\":\"$reset\",\"newPassword\":\"SmokePass1!\"}"
+  expect_code "a recent password is refused" 400
+  call POST /api/v1/auth/reset-password "" "{\"token\":\"$reset\",\"newPassword\":\"SmokePass2!new\"}"
+  expect_code "reset with the emailed link" 200
+  call GET /api/v1/auth/me "$pattok"
+  expect_code "a reset ends existing sessions" 401
+  call POST /api/v1/auth/login "" "{\"email\":\"$patmail\",\"password\":\"SmokePass2!new\"}"
+  expect_code "sign in with the new password" 200
 fi
 
 echo

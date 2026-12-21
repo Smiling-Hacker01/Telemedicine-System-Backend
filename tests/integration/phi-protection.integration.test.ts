@@ -170,25 +170,30 @@ describe("Phase 5 — PHI protection", () => {
       expect(noMfa.statusCode).toBe(403);
     });
 
-    it("verifying returns the admin view and audits with the request's correlation id", async () => {
-      const { doctor } = await data.createDoctor({ verified: false });
+    it("revoking a badge returns the admin view and audits with the request's correlation id", async () => {
+      const { doctor } = await data.createDoctor({ verified: true });
       const admin = await data.createAdmin();
       const correlationId = `corr-${uniqueTag()}`;
+      const reason = "Registration lapsed with the council";
       const res = await app.inject({
-        method: "PATCH",
-        url: `/api/v1/doctors/${doctor.id}/verify`,
+        method: "POST",
+        url: `/api/v1/admin/doctors/${doctor.id}/revoke-verification`,
         headers: { ...authHeader(admin), "x-correlation-id": correlationId },
-        payload: { isVerified: true },
+        payload: { reason },
       });
       expect(res.statusCode).toBe(200);
-      expect(res.json().data.doctor.isVerified).toBe(true);
+      expect(res.json().data.doctor).toMatchObject({
+        id: doctor.id,
+        isVerified: false,
+      });
+      expect(res.json().data.doctor.email).toEqual(expect.any(String));
       const rows = await auditRows({
-        action: "DOCTOR_VERIFIED",
+        action: "DOCTOR_VERIFICATION_REVOKED",
         resourceId: doctor.id,
       });
       expect(rows).toHaveLength(1);
       expect(rows[0]).toMatchObject({ actorId: admin.id, correlationId });
-      expect(rows[0]!.metadata).toEqual({ previouslyVerified: false });
+      expect(rows[0]!.metadata).toEqual({ reason });
     });
 
     it("a profile update is audited once, with only the fields that changed", async () => {
@@ -629,10 +634,10 @@ describe("Phase 5 — PHI protection", () => {
         headers: authHeader(admin),
       });
       const verify = await app.inject({
-        method: "PATCH",
-        url: `/api/v1/doctors/${unknown}/verify`,
+        method: "POST",
+        url: `/api/v1/admin/doctors/${unknown}/revoke-verification`,
         headers: authHeader(admin),
-        payload: { isVerified: true },
+        payload: { reason: "Testing an unknown doctor id" },
       });
       expect(view.statusCode).toBe(404);
       expect(verify.statusCode).toBe(404);

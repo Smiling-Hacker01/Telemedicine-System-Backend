@@ -73,6 +73,7 @@ async function harness(
       sms: { send: async () => ({ id: "sms" }) },
       runBookingMaintenance: async () => ({ expired: 0 }),
       cleanupExpiredUploads: async () => ({ expired: 0 }),
+      cleanupStaleTokens: async () => 0,
       ...deps,
     }),
     onDeadLetter: (d) => deadLetters.push(d),
@@ -302,9 +303,13 @@ describe("job queue on Redis", () => {
     await scheduleRecurringJobs(h.queue.queue, { bookingMaintenanceSec: 1 });
     const schedulers = await h.queue.queue.getJobSchedulers();
     expect(schedulers.map((s) => s.key).sort()).toEqual([
+      "auth.tokens.cleanup",
       "bookings.maintenance",
       "files.cleanup",
     ]);
+    expect(schedulers.find((s) => s.key === "auth.tokens.cleanup")!.every).toBe(
+      3_600_000,
+    );
     expect(schedulers.find((s) => s.key === "files.cleanup")!.every).toBe(
       300_000,
     );
@@ -313,9 +318,9 @@ describe("job queue on Redis", () => {
 
     // Interval 0 turns maintenance off.
     await scheduleRecurringJobs(h.queue.queue, { bookingMaintenanceSec: 0 });
-    expect((await h.queue.queue.getJobSchedulers()).map((s) => s.key)).toEqual([
-      "files.cleanup",
-    ]);
+    expect(
+      (await h.queue.queue.getJobSchedulers()).map((s) => s.key).sort(),
+    ).toEqual(["auth.tokens.cleanup", "files.cleanup"]);
   });
 });
 
@@ -334,6 +339,7 @@ describe("the process-wide queue", () => {
         sms: { send: async () => ({ id: "s" }) },
         runBookingMaintenance: async () => 0,
         cleanupExpiredUploads: async () => 0,
+        cleanupStaleTokens: async () => 0,
       }),
     );
     expect(setJobQueue(inline)).toBeNull();

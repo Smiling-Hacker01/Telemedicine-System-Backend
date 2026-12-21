@@ -300,12 +300,6 @@ describe("Auth security (Phase 2)", () => {
           url: "/api/v1/admin/audit-logs",
           headers: header,
         }),
-        app.inject({
-          method: "PATCH",
-          url: `/api/v1/doctors/${doctor.id}/verify`,
-          headers: header,
-          payload: { isVerified: true },
-        }),
       ];
       // Every route under /admin, including any added later.
       const adminRoutes = [
@@ -315,7 +309,7 @@ describe("Auth security (Phase 2)", () => {
             .map((r) => `${r.method} ${r.url}`),
         ),
       ];
-      expect(adminRoutes.length).toBeGreaterThanOrEqual(5);
+      expect(adminRoutes.length).toBeGreaterThanOrEqual(15);
       for (const route of adminRoutes) {
         const [method, url] = route.split(" ") as [string, string];
         checks.push(

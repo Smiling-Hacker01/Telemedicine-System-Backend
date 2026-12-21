@@ -1,7 +1,10 @@
 import type { FastifyInstance } from "fastify";
 import { createApp } from "../../src/app/create-app.js";
 
-/** Builds a ready Fastify instance for `app.inject()` tests. */
+/**
+ * Builds a ready Fastify instance for `app.inject()` tests. Jobs it queues
+ * are recorded (tests/setup/job-queue.ts, `recordedEmails()`).
+ */
 export async function buildTestApp(): Promise<FastifyInstance> {
   const app = await createApp();
   await app.ready();

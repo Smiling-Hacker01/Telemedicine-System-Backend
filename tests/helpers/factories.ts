@@ -6,6 +6,7 @@ import {
   Prisma,
   SlotStatus,
   UserRole,
+  VerificationRequestStatus,
   type AvailabilitySlot,
   type Consultation,
   type Doctor,
@@ -65,6 +66,8 @@ export class TestData {
       lastName?: string;
       isActive?: boolean;
       phone?: string;
+      /** Defaults to true: most tests need a fully usable account. */
+      emailVerified?: boolean;
     } = {},
   ): Promise<User> {
     const tag = uniqueTag();
@@ -74,6 +77,7 @@ export class TestData {
         passwordHash: await testPasswordHash(),
         role: opts.role ?? UserRole.PATIENT,
         isActive: opts.isActive ?? true,
+        isEmailVerified: opts.emailVerified ?? true,
         profile: {
           create: {
             firstName: opts.firstName ?? "Test",
@@ -87,7 +91,9 @@ export class TestData {
     return user;
   }
 
-  createPatient(opts: { email?: string; isActive?: boolean } = {}) {
+  createPatient(
+    opts: { email?: string; isActive?: boolean; emailVerified?: boolean } = {},
+  ) {
     return this.createUser({ ...opts, role: UserRole.PATIENT });
   }
 
@@ -105,12 +111,14 @@ export class TestData {
       bio?: string;
       firstName?: string;
       lastName?: string;
+      emailVerified?: boolean;
     } = {},
   ): Promise<CreatedDoctor> {
     const user = await this.createUser({
       role: UserRole.DOCTOR,
       firstName: opts.firstName ?? "Doc",
       lastName: opts.lastName,
+      emailVerified: opts.emailVerified,
     });
     const doctor = await prisma.doctor.create({
       data: {
@@ -200,7 +208,23 @@ export class TestData {
     return { consultation, payment };
   }
 
-  /** Deletes everything this file created, children first. Safe to call twice. */
+  /**
+   * A verification request already SUBMITTED (documents optional), for tests
+   * that start at the review step.
+   */
+  async createSubmittedRequest(doctor: Doctor) {
+    return prisma.doctorVerificationRequest.create({
+      data: {
+        doctorId: doctor.id,
+        status: VerificationRequestStatus.SUBMITTED,
+        registrationCouncil: "Test Medical Council",
+        registrationYear: 2015,
+        licenseNumber: doctor.licenseNumber,
+        submittedAt: new Date(),
+      },
+    });
+  }
+
   /**
    * A user with MFA fully enabled, stored exactly as production stores it
    * (encrypted secret, hashed recovery codes). Returns the plaintext secret

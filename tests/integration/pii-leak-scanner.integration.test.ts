@@ -43,14 +43,18 @@ const SECRET_KEYS = [
   "mfaRecoveryCodes",
   "digitalSignature",
   "tokenVersion",
+  "tokenHash",
+  "passwordHistory",
 ];
 const PERSONAL_KEYS = [
   "email",
   "phone",
   "address",
   "dateOfBirth",
-  "emergencyContact",
+  "emergencyContactName",
+  "emergencyContactPhone",
   "bloodGroup",
+  "gender",
 ];
 
 describe("PII/PHI leak scanner (Phase 5 exit)", () => {
@@ -64,6 +68,8 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
   let consultationId: string;
   let fileId: string;
   let specialty: string;
+  let ownRequestId: string;
+  let queuedRequestId: string;
 
   const PHI = {
     diagnosis: `Diagnosis-${tag}`,
@@ -74,7 +80,8 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
   const personal = {
     phone: `+91-90${tag.slice(0, 8).replace(/\D/g, "7").padEnd(8, "7")}`,
     address: `42 Leak Lane ${tag}`,
-    emergencyContact: `EC-${tag}`,
+    emergencyContactName: `EC-${tag}`,
+    emergencyContactPhone: `+9198${tag.replace(/\D/g, "5").padEnd(8, "5").slice(0, 8)}`,
   };
 
   beforeAll(async () => {
@@ -89,8 +96,10 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
       data: {
         phone: personal.phone,
         address: personal.address,
-        emergencyContact: personal.emergencyContact,
-        bloodGroup: "O+",
+        emergencyContactName: personal.emergencyContactName,
+        emergencyContactPhone: personal.emergencyContactPhone,
+        bloodGroup: "O_POSITIVE",
+        gender: "FEMALE",
         dateOfBirth: new Date("1990-01-01"),
       },
     });
@@ -98,8 +107,24 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     const verified = await data.createDoctor({ specialties: [specialty] });
     users.doctor = verified.user;
     doctorId = verified.doctor.id;
-    unverifiedDoctorId = (await data.createDoctor({ verified: false })).doctor
-      .id;
+    const unverified = await data.createDoctor({ verified: false });
+    unverifiedDoctorId = unverified.doctor.id;
+    // Phase 9: a reviewed request of the scan's doctor, and one in the queue.
+    ownRequestId = (
+      await prisma.doctorVerificationRequest.create({
+        data: {
+          doctorId,
+          status: "REJECTED",
+          registrationCouncil: "Scan Council",
+          registrationYear: 2012,
+          licenseNumber: verified.doctor.licenseNumber,
+          submittedAt: new Date(),
+          reviewedAt: new Date(),
+          rejectionReason: "Scan: unreadable licence",
+        },
+      })
+    ).id;
+    queuedRequestId = (await data.createSubmittedRequest(unverified.doctor)).id;
     users.admin = await data.createAdmin();
 
     const slot = await data.createSlot({ doctorId });
@@ -181,6 +206,17 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     "/api/v1/admin/doctors": () => "/api/v1/admin/doctors?limit=100",
     "/api/v1/files/:id": () => `/api/v1/files/${fileId}`,
     "/api/v1/files/:id/download": () => `/api/v1/files/${fileId}/download`,
+    "/api/v1/patients/me/profile": () => "/api/v1/patients/me/profile",
+    "/api/v1/doctors/me/verification-requests": () =>
+      "/api/v1/doctors/me/verification-requests",
+    "/api/v1/doctors/me/verification-requests/:id": () =>
+      `/api/v1/doctors/me/verification-requests/${ownRequestId}`,
+    "/api/v1/admin/verification-requests": () =>
+      "/api/v1/admin/verification-requests?limit=100",
+    "/api/v1/admin/verification-requests/:id": () =>
+      `/api/v1/admin/verification-requests/${queuedRequestId}`,
+    "/api/v1/admin/users": () => `/api/v1/admin/users?q=scan.patient.${tag}`,
+    "/api/v1/admin/users/:id": () => `/api/v1/admin/users/${users.patient.id}`,
     // Scoped to the scan's patient, so the booking with notes is in the page.
     "/api/v1/admin/bookings": () =>
       `/api/v1/admin/bookings?patientId=${users.patient.id}`,
@@ -198,14 +234,25 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     ]),
   };
 
+  /** The caller's own account: everything personal is theirs to see. */
+  const OWN_ACCOUNT_ROUTES = new Set([
+    "/api/v1/auth/me",
+    "/api/v1/patients/me/profile",
+  ]);
+  /** Administrators may see account emails here, nothing more personal. */
+  const ADMIN_EMAIL_ROUTES = new Set([
+    "/api/v1/admin/audit-logs",
+    "/api/v1/admin/doctors",
+    "/api/v1/admin/doctors/:id",
+    "/api/v1/admin/users",
+    "/api/v1/admin/users/:id",
+    "/api/v1/admin/verification-requests",
+    "/api/v1/admin/verification-requests/:id",
+  ]);
+
   function allowedPersonalKeys(route: string, role: Role): Set<string> {
-    if (route === "/api/v1/auth/me") return new Set(PERSONAL_KEYS);
-    if (
-      role === "admin" &&
-      (route === "/api/v1/admin/audit-logs" ||
-        route === "/api/v1/admin/doctors" ||
-        route === "/api/v1/admin/doctors/:id")
-    ) {
+    if (OWN_ACCOUNT_ROUTES.has(route)) return new Set(PERSONAL_KEYS);
+    if (role === "admin" && ADMIN_EMAIL_ROUTES.has(route)) {
       return new Set(["email"]);
     }
     return new Set();
@@ -257,7 +304,7 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
         }
 
         // By value: the patient's contact data is theirs alone.
-        const own = route === "/api/v1/auth/me" && role === "patient";
+        const own = OWN_ACCOUNT_ROUTES.has(route) && role === "patient";
         for (const value of Object.values(personal)) {
           if (!own && res.body.includes(value)) {
             findings.push(`${where}: patient contact value`);

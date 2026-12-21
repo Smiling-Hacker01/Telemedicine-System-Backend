@@ -123,15 +123,28 @@ describe("Phase 6 — search, availability & admin", () => {
       verified: false,
     });
     const admin = await data.createAdmin();
+    // Phase 9: the badge comes from approving the doctor's request.
+    const request = await data.createSubmittedRequest(doctor);
     const verify = await app.inject({
-      method: "PATCH",
-      url: `/api/v1/doctors/${doctor.id}/verify`,
+      method: "POST",
+      url: `/api/v1/admin/verification-requests/${request.id}/approve`,
       headers: authHeader(admin, { mfaVerified: true }),
-      payload: { isVerified: true },
+      payload: {},
     });
     expect(verify.statusCode).toBe(200);
     expect((await app.inject({ method: "GET", url })).json().data).toHaveLength(
       1,
+    );
+    // ...and revoking it hides them again at once.
+    const revoke = await app.inject({
+      method: "POST",
+      url: `/api/v1/admin/doctors/${doctor.id}/revoke-verification`,
+      headers: authHeader(admin, { mfaVerified: true }),
+      payload: { reason: "Registration lapsed with the council" },
+    });
+    expect(revoke.statusCode).toBe(200);
+    expect((await app.inject({ method: "GET", url })).json().data).toHaveLength(
+      0,
     );
   });
 

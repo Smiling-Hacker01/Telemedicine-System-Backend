@@ -208,6 +208,24 @@ describe("email templates", () => {
       timeZone: "Asia/Kolkata",
       refundPending: true,
     },
+    "password-changed": {
+      firstName: "Asha",
+      resetUrl: "https://app.example/forgot-password",
+    },
+    "doctor-verification-approved": {
+      firstName: "Asha",
+      profileUrl: "https://app.example/doctor/profile",
+    },
+    "doctor-verification-rejected": {
+      firstName: "Asha",
+      reason: "The licence scan is unreadable",
+      requestUrl: "https://app.example/doctor/verification",
+    },
+    "doctor-verification-revoked": {
+      firstName: "Asha",
+      reason: "Registration lapsed",
+      requestUrl: "https://app.example/doctor/verification",
+    },
   } as const;
 
   it("renders every template with all its variables, in HTML and text", () => {
@@ -430,6 +448,7 @@ describe("job handlers", () => {
       sms: overrides.sms ?? { send: async () => ({ id: "sms-1" }) },
       runBookingMaintenance: noop,
       cleanupExpiredUploads: noop,
+      cleanupStaleTokens: noop,
     });
   const email = {
     to: "asha@example.com",
@@ -524,6 +543,7 @@ describe("inline job queue", () => {
           sms: { send: async () => ({ id: "s" }) },
           runBookingMaintenance: async () => 0,
           cleanupExpiredUploads: async () => 0,
+          cleanupStaleTokens: async () => 0,
         }),
         3,
       ),
