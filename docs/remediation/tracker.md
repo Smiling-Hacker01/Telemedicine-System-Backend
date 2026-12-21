@@ -96,4 +96,15 @@ Status: `open`, `in progress`, `partial` (the regression test passes; part of th
 | The whole flow over HTTP | journey J7 |
 | Leaks and contract for every new route | leak scanner, `openapi-contract` |
 
+**Phase 11 (consultation delivery):** no register bug. The placeholder `meetingLink` (a site that does not exist) now points at the web app.
+
+| Phase 11 component | Tests |
+| :--- | :--- |
+| Opening times, who is in a call, frames, history cursors, LiveKit settings | `phase11-core` |
+| Room tokens, webhook, automatic start, closing the room | `consultation-call.integration` (real LiveKit) |
+| Tickets, messages across two API instances, limits, heartbeat, Redis loss, shutdown | `consultation-chat.integration` (real sockets and Redis) |
+| Attachments, intake form, patient history | `consultation-records.integration` (real storage) |
+| The whole visit over HTTP | journey J8 |
+| Leaks and contract for every new route | leak scanner, `openapi-contract` |
+
 **Register closed (Phase 7):** all 53 audited bugs are fixed. No `knownBug` remains, and `SHOW_KNOWN_BUGS=1 npx vitest run tests/regression` passes 70/70. QA-08 stays marked partial only because the real payment gateway checkout is the Phase 12 feature; its bug (no way to learn a payment's status) is fixed. Phases 8–13 are the audit-gap features.

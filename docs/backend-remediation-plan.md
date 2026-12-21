@@ -459,6 +459,20 @@ Edge cases: rescheduling to a slot taken by someone else at the same moment (con
 
 Edge cases: a token request by a third party → 403; a token for a cancelled consultation → 409; a WebSocket with an expired ticket → closed with code 4401; a message over the size limit; an attachment with a mismatched MIME type; intake submitted after the start → 409.
 
+**As built (Phase 11):**
+
+- **When it is open:** the call, the chat and sending messages follow one rule: a paid (`SCHEDULED`) booking from 10 minutes before its start until its end, or any consultation `IN_PROGRESS`. Otherwise `409 CONSULTATION_NOT_OPEN` with `errors.reason` = `NOT_CONFIRMED`, `TOO_EARLY`, `TOO_LATE`, `ENDED` or `CHAT_ONLY`. Only the patient and the assigned doctor get in; administrators do not. Refusals are audited.
+- **Room tokens** (`POST /consultations/:id/room-token`): LiveKit runs with `room.auto_create: false`, so only the API opens rooms. An audio consultation's token can publish only a microphone. When a consultation ends, the worker job `video.room.close` deletes the room, so a token that is still valid can't re-enter it. LiveKit down: `503`.
+- **LiveKit webhook** (`POST /webhooks/livekit`): signature checked over the raw body; joins and leaves stored once each in `consultation_call_events`.
+- **Automatic start (differs from the plan):** a consultation starts when **both** parties are in the call, not when the doctor joins, because a started consultation can no longer be marked `NO_SHOW`. A chat consultation starts once both have written. The doctor can still start it by hand.
+- **Chat:** `POST /consultations/:id/chat-ticket` gives a ticket that works once, for 30 seconds, and only its hash is stored. The socket is `/ws/consultations/:id?ticket=`. Messages are encrypted at rest and on Redis, numbered without gaps per consultation, and a resend with the same `clientMessageId` stores nothing new. `GET/POST /consultations/:id/messages` is the history (cursors `before`/`after`) and the fallback when a socket is down. The protocol is in `docs/operations.md`, Runbook 9.
+- **Chat limits:** 4,000 characters per message, 32 KB per frame (close code 1009), 60 messages per user per minute, 300 frames per socket per minute, 5 sockets per user per instance. A heartbeat every 30 seconds drops dead sockets and those whose session was revoked or consultation closed.
+- **Attachments:** `POST/GET /consultations/:id/attachments` and `GET .../attachments/:attachmentId/download`. Only the sharer's own finished upload (purpose `consultation-attachment`), at most 20, from payment until the end. A type mismatch is refused when the upload completes (`422 FILE_REJECTED`).
+- **Intake:** `POST/GET /consultations/:id/intake`, once, by the patient, before the start time. Consultations carry `hasIntake`.
+- **Patient history:** `GET /doctors/me/patients/:patientId/history`; a patient the doctor never had is `404`.
+- **`meetingLink`** pointed at a site that does not exist; it is now the consultation's page in the web app (`APP_PUBLIC_URL/consultations/:id`).
+- **Not included:** recordings, read receipts, and any screen for administrators to read chats.
+
 ### Phase 12: Clinical, payments and money
 
 - `GET /prescriptions/my` (patient, paginated, decrypted) and `GET /prescriptions/:id/pdf` (a signed PDF with a QR code pointing to the public verification endpoint `GET /prescriptions/verify/:id/:signatureDigest`, which reveals **no PHI**, only valid/invalid plus doctor name and date).
@@ -571,6 +585,10 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | Consultations carry `rescheduleCount`; a booking's `slotId` and scheduled times can now change | 10 |
 | New `POST /bookings/:id/reschedule`, `GET /bookings/by-reference/:reference`, `/availability/templates` and `GET /specialties` | 10 |
 | Deactivated doctors: absent from search and slot lists, `404` on their public profile, `409 DOCTOR_UNAVAILABLE` when booking | 10 |
+| New `/consultations/:id/` routes: `room-token`, `chat-ticket`, `messages`, `attachments`, `intake`; the socket `/ws/consultations/:id`; `GET /doctors/me/patients/:patientId/history` | 11 |
+| Consultations carry `hasIntake`; `meetingLink` is now the consultation's page in the web app, which therefore needs a `/consultations/:id` page | 11 |
+| A consultation can move to `IN_PROGRESS` by itself, when both parties are in the call or have written in the chat | 11 |
+| New required env `LIVEKIT_URL`, `LIVEKIT_PUBLIC_URL` (wss in production), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`; a LiveKit server with `room.auto_create: false` and its webhook set to `/api/v1/webhooks/livekit` | 11 |
 
 ---
 

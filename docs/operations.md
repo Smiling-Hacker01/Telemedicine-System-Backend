@@ -74,6 +74,8 @@ graph LR
 | `amrutam_consultation_bookings_total` | Counter | `status` | Cumulative consultation bookings created. Tracks booking volume. |
 | `amrutam_prescriptions_issued_total` | Counter | None | Cumulative digital prescriptions issued by doctors. |
 | `amrutam_payment_transactions_total` | Counter | `status`, `provider` | Cumulative payment webhook resolutions (`SUCCESS`, `FAILED`). |
+| `amrutam_chat_connections` | Gauge | None | Open chat sockets on this instance. |
+| `amrutam_chat_messages_total` | Counter | None | Chat messages stored. |
 | `amrutam_active_availability_slots` | Gauge | None | Real-time gauge of open availability slots across all doctors. |
 | `amrutam_nodejs_heap_size_used_bytes` | Gauge | None | Node.js V8 memory utilization. Alert if > 85% of container limit. |
 
@@ -172,3 +174,37 @@ sum(increase(amrutam_consultation_bookings_total[1h]))
 - **A slot is missing on one day**: the doctor cancelled it (`availability_slots."cancelledAt"` is set), or it overlaps another slot. Creating the slot by hand re-opens it.
 - **Changing the specialties catalogue**: add a migration, then `redis-cli DEL "amrutam:specialties:v1"` (or wait for `CACHE_DEFAULT_TTL_SEC`).
 - **Deactivating a doctor** hides them and stops new bookings at once. Their existing bookings stay: list them with `GET /admin/bookings?doctorId=` and cancel them, which refunds the patients.
+
+### Runbook 9: Calls and Chat
+- **LiveKit settings the API relies on**: `room.auto_create: false` (otherwise an old token could re-open a finished call), and a webhook to `https://<api>/api/v1/webhooks/livekit` signed with the key in `LIVEKIT_API_KEY`. The development file is `docker/livekit/livekit.yaml`; generate new keys for production.
+- **`503` on `room-token`**: the API can't reach `LIVEKIT_URL`; the log says `Could not open a call`.
+- **Clients get a token but can't connect**: check `LIVEKIT_PUBLIC_URL` and that the media ports (7881/tcp, 7882/udp) are open. LiveKit answers `404` when the room is closed.
+- **Consultations don't start by themselves**: LiveKit's webhook isn't arriving. Look for `Rejected a video webhook` (wrong secret) and for new rows in `consultation_call_events`. The doctor can start a consultation by hand meanwhile.
+- **A call stays open after the consultation ended**: the `video.room.close` job failed or no worker is running (Runbook 4). An empty room closes itself after 10 minutes.
+- **Who was there?** (no-show disputes): `SELECT type, "participantId", "occurredAt" FROM consultation_call_events WHERE "consultationId" = '...' ORDER BY "occurredAt"`.
+- **Load balancer**: allow WebSocket upgrades on `/ws/` and an idle timeout above 30 seconds. No sticky sessions are needed. Don't log query strings on `/ws/`: they carry a ticket (single use, 30 seconds).
+
+**Chat socket protocol** (`/ws/consultations/:id?ticket=...`, JSON text frames):
+
+| From the client | Meaning |
+| :--- | :--- |
+| `{ "type": "message", "clientMessageId", "body" }` | Send. Use a new id (8-64 letters, digits, `-`, `_`) per message, and the same id when resending |
+| `{ "type": "typing", "isTyping" }` | Shown to the other party, not stored |
+| `{ "type": "ping" }` | Answered with `pong` |
+
+| From the server | Meaning |
+| :--- | :--- |
+| `ready` (`status`, `lastSeq`) | Connected; fetch `/messages?after=<your last seq>` if behind |
+| `ack` (`clientMessageId`, `message`) | Your message is stored |
+| `message` (`message`) | A new message, your own included; order by `seq` |
+| `typing`, `status`, `attachment` | The other party is typing; the consultation changed; a file was shared |
+| `resync` | Events may have been missed: fetch `/messages?after=<your last seq>` |
+| `error` (`code`, `message`, `clientMessageId`) | That frame was refused; the socket stays open |
+
+| Close code | Meaning |
+| :--- | :--- |
+| 4401 | Ticket invalid, used or expired, or signed out: get a new ticket |
+| 4409 / 4410 | The consultation is not open / is over |
+| 4429 | Too many sockets or frames |
+| 1009 | A frame was over 32 KB |
+| 1001 / 1013 | The server is restarting / live chat is unavailable: reconnect with a new ticket |
