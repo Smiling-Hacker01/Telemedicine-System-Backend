@@ -47,17 +47,15 @@ import type {
   VerifyMfaInput,
 } from "./auth.schemas.js";
 import type { AuthTokens } from "../../shared/types/auth.types.js";
+import { startSession, type RequestContext } from "./session.js";
+import { identityService, type IdentityService } from "./identity.service.js";
 
-/** Who is calling, for audit records and refresh-token metadata. */
-export interface RequestContext {
-  ip?: string;
-  userAgent?: string;
-  correlationId?: string;
-}
+export type { RequestContext } from "./session.js";
 
 type UserLike = Pick<User, "id" | "email" | "role" | "tokenVersion"> & {
   profile?: { firstName: string; lastName: string } | null;
   mfaEnabled?: boolean;
+  isEmailVerified?: boolean;
 };
 
 /** A bcrypt hash of a random password, for constant-time "no such user". */
@@ -71,7 +69,13 @@ const INVALID_CREDENTIALS = "Invalid email or password";
 const INVALID_TICKET = "Invalid or expired MFA ticket";
 
 export class AuthService {
-  constructor(private repo: AuthRepository = authRepository) {}
+  constructor(
+    private repo: AuthRepository = authRepository,
+    private identity: Pick<
+      IdentityService,
+      "sendVerificationEmail"
+    > = identityService,
+  ) {}
 
   // ---- helpers ------------------------------------------------------------
 
@@ -83,6 +87,7 @@ export class AuthService {
       firstName: user.profile?.firstName,
       lastName: user.profile?.lastName,
       mfaEnabled: user.mfaEnabled ?? false,
+      emailVerified: user.isEmailVerified ?? false,
     };
   }
 
@@ -107,38 +112,13 @@ export class AuthService {
     });
   }
 
-  /**
-   * Starts a new session: an access token plus a refresh token in a new
-   * family. Rotation (refreshToken) continues the existing family instead.
-   */
-  private async issueSession(
+  /** Starts a new session (a new refresh-token family). */
+  private issueSession(
     user: UserLike,
     mfaVerified: boolean,
     ctx: RequestContext,
   ): Promise<AuthTokens> {
-    const { token, tokenHash } = generateRefreshToken();
-    const expiresAt = refreshTokenExpiry();
-    await this.repo.createRefreshToken({
-      userId: user.id,
-      familyId: crypto.randomUUID(),
-      tokenHash,
-      mfaVerified,
-      expiresAt,
-      ipAddress: ctx.ip,
-      userAgent: ctx.userAgent?.slice(0, 500),
-    });
-    return {
-      accessToken: signAccessToken({
-        userId: user.id,
-        email: user.email,
-        role: user.role,
-        mfaVerified,
-        tokenVersion: user.tokenVersion,
-      }),
-      refreshToken: token,
-      expiresIn: env.JWT_ACCESS_EXPIRY,
-      refreshTokenExpiresAt: expiresAt.toISOString(),
-    };
+    return startSession(this.repo, user, mfaVerified, ctx);
   }
 
   private assertNotLocked(user: Pick<User, "lockedUntil">) {
@@ -265,7 +245,11 @@ export class AuthService {
       phone: input.phone,
     });
 
-    await this.audit(ctx, user, "AUTH_REGISTER_SUCCESS", AuditOutcome.SUCCESS);
+    // A queueing failure is logged; the user can ask for a new link.
+    const verificationQueued = await this.identity.sendVerificationEmail(user);
+    await this.audit(ctx, user, "AUTH_REGISTER_SUCCESS", AuditOutcome.SUCCESS, {
+      verificationQueued,
+    });
     const tokens = await this.issueSession(user, false, ctx);
     return { user: this.publicUser(user), tokens };
   }
@@ -476,6 +460,8 @@ export class AuthService {
     if (!user.mfaEnabled || !user.mfaSecret) {
       throw new ValidationError("MFA is not enabled on this account");
     }
+    // Failures below count towards the lockout, so it must be enforced here.
+    this.assertNotLocked(user);
     const passwordOk = await verifyPassword(input.password, user.passwordHash);
     const totpOk = verifyMfaToken(input.totpToken, user.mfaSecret);
     if (!passwordOk || !totpOk) {
@@ -605,6 +591,7 @@ export class AuthService {
       role: user.role,
       isActive: user.isActive,
       mfaEnabled: user.mfaEnabled,
+      emailVerified: user.isEmailVerified,
       profile: user.profile,
       doctor: user.doctor,
     };

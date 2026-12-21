@@ -31,6 +31,7 @@ export const JOB_PAYLOADS = {
     .strict(),
   "bookings.maintenance": z.object({}).strict(),
   "files.cleanup": z.object({}).strict(),
+  "auth.tokens.cleanup": z.object({}).strict(),
 } as const;
 
 export type JobName = keyof typeof JOB_PAYLOADS;
@@ -54,6 +55,8 @@ export const RETRY_BASE_DELAY_MS = 5000;
 
 /** Recurring jobs the worker keeps scheduled. */
 export const FILES_CLEANUP_INTERVAL_SEC = 300;
+/** Deletes emailed tokens (verification, reset) a day after they lapse. */
+export const TOKENS_CLEANUP_INTERVAL_SEC = 3600;
 
 /**
  * A job id names a unit of work so it is queued once (for example

@@ -16,6 +16,7 @@ export type DoctorRecord = Prisma.DoctorGetPayload<{
 }>;
 
 export type DoctorProfileChanges = Partial<{
+  licenseNumber: string;
   specialties: string[];
   experienceYears: number;
   consultationFee: number;
@@ -75,6 +76,7 @@ export class DoctorsRepository {
     return prisma.doctor.update({
       where: { id },
       data: {
+        licenseNumber: data.licenseNumber,
         specialties: data.specialties,
         experienceYears: data.experienceYears,
         consultationFee:

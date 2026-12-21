@@ -198,3 +198,35 @@ export class FileStateError extends AppError {
     super(409, "FILE_NOT_AVAILABLE", message);
   }
 }
+
+/** The action needs a verified email address (Phase 9). */
+export class EmailNotVerifiedError extends AppError {
+  constructor(
+    message = "Verify your email address first. Use the link we emailed you, or ask for a new one at /auth/verify-email/resend.",
+  ) {
+    super(403, "EMAIL_NOT_VERIFIED", message);
+  }
+}
+
+/** A single-use emailed token is unknown, used or expired (Phase 9). */
+export class InvalidActionTokenError extends AppError {
+  constructor(
+    message = "This link is invalid or has expired. Request a new one.",
+  ) {
+    super(400, "INVALID_OR_EXPIRED_TOKEN", message);
+  }
+}
+
+/** The new password is one of the account's recent passwords (decision D9). */
+export class PasswordReusedError extends AppError {
+  constructor(message: string) {
+    super(400, "PASSWORD_REUSED", message);
+  }
+}
+
+/** A doctor's verification request is not in a state that allows the action. */
+export class VerificationRequestStateError extends AppError {
+  constructor(message: string) {
+    super(409, "VERIFICATION_REQUEST_STATE", message);
+  }
+}

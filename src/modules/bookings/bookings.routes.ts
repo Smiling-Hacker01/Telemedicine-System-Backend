@@ -5,6 +5,7 @@ import { bookingsController } from "./bookings.controller.js";
 import {
   authenticateToken,
   requireRoles,
+  requireVerifiedEmail,
 } from "../../shared/middleware/auth.middleware.js";
 import { idempotencyMiddleware } from "../../shared/middleware/idempotency.middleware.js";
 import { z } from "zod";
@@ -40,6 +41,8 @@ export async function bookingsRoutes(fastify: FastifyInstance) {
       preHandler: [
         authenticateToken,
         requireRoles([UserRole.PATIENT]),
+        // Phase 9: unverified accounts may sign in but not book.
+        requireVerifiedEmail,
         idempotencyMiddleware,
       ],
     },

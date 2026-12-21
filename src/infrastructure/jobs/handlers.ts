@@ -25,6 +25,7 @@ export interface JobHandlerDeps {
   sms: SmsSender;
   runBookingMaintenance: () => Promise<unknown>;
   cleanupExpiredUploads: () => Promise<unknown>;
+  cleanupStaleTokens: () => Promise<unknown>;
 }
 
 export type JobHandler = (payload: unknown) => Promise<unknown>;
@@ -88,6 +89,10 @@ export function createJobHandlers(deps: JobHandlerDeps): JobHandlers {
     "files.cleanup": async (payload) => {
       parsePayload("files.cleanup", payload);
       return deps.cleanupExpiredUploads();
+    },
+    "auth.tokens.cleanup": async (payload) => {
+      parsePayload("auth.tokens.cleanup", payload);
+      return deps.cleanupStaleTokens();
     },
   };
 }

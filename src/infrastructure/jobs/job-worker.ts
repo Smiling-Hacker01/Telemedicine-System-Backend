@@ -7,6 +7,7 @@ import type { Redis } from "ioredis";
 import { logger } from "../../config/logger.js";
 import {
   FILES_CLEANUP_INTERVAL_SEC,
+  TOKENS_CLEANUP_INTERVAL_SEC,
   JOB_QUEUE,
   isJobName,
 } from "./definitions.js";
@@ -96,6 +97,7 @@ export interface RecurringJobSettings {
   /** Seconds between booking maintenance runs; 0 turns it off. */
   bookingMaintenanceSec: number;
   filesCleanupSec?: number;
+  tokensCleanupSec?: number;
 }
 
 /**
@@ -122,5 +124,12 @@ export async function scheduleRecurringJobs(
     "files.cleanup",
     { every: (settings.filesCleanupSec ?? FILES_CLEANUP_INTERVAL_SEC) * 1000 },
     { name: "files.cleanup", data: {}, opts: once },
+  );
+  await queue.upsertJobScheduler(
+    "auth.tokens.cleanup",
+    {
+      every: (settings.tokensCleanupSec ?? TOKENS_CLEANUP_INTERVAL_SEC) * 1000,
+    },
+    { name: "auth.tokens.cleanup", data: {}, opts: once },
   );
 }

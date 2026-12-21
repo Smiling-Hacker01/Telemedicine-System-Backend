@@ -8,6 +8,7 @@
  */
 import { z, type ZodType } from "zod";
 import {
+  calendarDate,
   dateTime,
   decimalString,
   paginationMeta,
@@ -84,6 +85,8 @@ export const zodToJsonConfig = {
     };
     if (ctx.zodSchema === dateTime) {
       replace({ type: "string", format: "date-time" });
+    } else if (ctx.zodSchema === calendarDate) {
+      replace({ type: "string", format: "date" });
     } else if (ctx.zodSchema === decimalString) {
       replace({ type: "string", pattern: "^-?\\d+\\.\\d{2}$" });
     }

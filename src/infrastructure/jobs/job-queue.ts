@@ -202,6 +202,11 @@ export function getJobQueue(): JobQueue {
   return shared;
 }
 
+/** The queue in use, without creating one (tests). */
+export function peekJobQueue(): JobQueue | null {
+  return shared;
+}
+
 /** Replace the queue (tests); returns the one it replaced. */
 export function setJobQueue(queue: JobQueue | null): JobQueue | null {
   const previous = shared;

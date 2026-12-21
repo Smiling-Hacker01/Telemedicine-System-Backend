@@ -33,6 +33,16 @@ export const dateTime = z.codec(z.string(), z.union([z.date(), z.string()]), {
   encode: (v) => (v instanceof Date ? v.toISOString() : v),
 });
 
+/** A calendar date (a `@db.Date` column): `YYYY-MM-DD` out, no time or zone. */
+export const calendarDate = z.codec(
+  z.string(),
+  z.union([z.date(), z.string()]),
+  {
+    decode: (s) => s,
+    encode: (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : v),
+  },
+);
+
 /** Money and other fixed-point values: always a string with 2 decimals. */
 export const decimalString = z.codec(
   z.string(),

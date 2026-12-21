@@ -7,6 +7,8 @@ export interface JwtUserPayload {
   /** Current role from the database (not the token). */
   role: UserRole;
   mfaVerified: boolean;
+  /** Current email-verification state from the database (Phase 9). */
+  emailVerified: boolean;
 }
 
 export interface AuthTokens {

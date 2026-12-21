@@ -140,6 +140,22 @@ const environmentSchema = z.object({
   SMTP_PASSWORD: z.string().min(1).optional(),
   MAIL_FROM: z.string().min(3).default("Amrutam <no-reply@amrutam.local>"),
 
+  // Links in emails (verify email, reset password) point at this web app.
+  APP_PUBLIC_URL: z
+    .string()
+    .url()
+    .refine((u) => /^https?:\/\//i.test(u), "must be an http(s) URL")
+    .transform((u) => u.replace(/\/+$/, ""))
+    .default("http://localhost:3000"),
+  // Lifetimes of the single-use tokens sent by email (Phase 9).
+  EMAIL_VERIFICATION_TTL_HOURS: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(168)
+    .default(24),
+  PASSWORD_RESET_TTL_MIN: z.coerce.number().int().min(5).max(120).default(30),
+
   // SMS. Only the development adapter (a Redis outbox) exists until a
   // provider account is set up.
   SMS_PROVIDER: z.enum(["dev"]).default("dev"),
@@ -216,6 +232,17 @@ export const refinedEnvironmentSchema = environmentSchema.superRefine(
       } else {
         seen.set(value, name);
       }
+    }
+    // Email links carry single-use credentials: never over plain HTTP in production.
+    if (
+      e.NODE_ENV === "production" &&
+      !e.APP_PUBLIC_URL.startsWith("https://")
+    ) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["APP_PUBLIC_URL"],
+        message: "APP_PUBLIC_URL must use https in production",
+      });
     }
   },
 );

@@ -2,6 +2,7 @@ import { FastifyRequest, FastifyReply } from "fastify";
 import { UserRole } from "@prisma/client";
 import {
   AppError,
+  EmailNotVerifiedError,
   ForbiddenError,
   MfaRequiredError,
   UnauthorizedError,
@@ -66,6 +67,7 @@ export async function authenticateToken(
     email: claims.email,
     role: state.role,
     mfaVerified: claims.mfaVerified,
+    emailVerified: state.isEmailVerified,
   };
 
   if (
@@ -91,4 +93,22 @@ export function requireRoles(allowedRoles: UserRole[]) {
       );
     }
   };
+}
+
+/**
+ * Blocks callers who have not verified their email address yet (Phase 9):
+ * patients can't book and doctors can't submit credentials until they do.
+ * Runs after authenticateToken; the state comes from the database (cached
+ * briefly and invalidated when the email is verified).
+ */
+export async function requireVerifiedEmail(
+  request: FastifyRequest,
+  _reply: FastifyReply,
+) {
+  if (!request.user) {
+    throw new UnauthorizedError("User authentication context is missing");
+  }
+  if (!request.user.emailVerified) {
+    throw new EmailNotVerifiedError();
+  }
 }

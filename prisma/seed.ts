@@ -4,6 +4,8 @@ import {
   SlotStatus,
   ConsultationStatus,
   PaymentStatus,
+  Gender,
+  BloodGroup,
 } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import { encryptData } from "../src/shared/security/crypto.js";
@@ -41,6 +43,9 @@ async function main() {
     create: {
       email: "admin@amrutam.co.in",
       passwordHash,
+      // Seeded accounts are ready to use (Phase 9 email verification).
+      isEmailVerified: true,
+      passwordHistory: { create: { passwordHash } },
       role: UserRole.ADMIN,
       profile: {
         create: {
@@ -107,6 +112,9 @@ async function main() {
       create: {
         email: doc.email,
         passwordHash,
+        // Seeded accounts are ready to use (Phase 9 email verification).
+        isEmailVerified: true,
+        passwordHistory: { create: { passwordHash } },
         role: UserRole.DOCTOR,
         profile: {
           create: {
@@ -149,14 +157,17 @@ async function main() {
     create: {
       email: "rahul.verma@example.com",
       passwordHash,
+      // Seeded accounts are ready to use (Phase 9 email verification).
+      isEmailVerified: true,
+      passwordHistory: { create: { passwordHash } },
       role: UserRole.PATIENT,
       profile: {
         create: {
           firstName: "Rahul",
           lastName: "Verma",
           phone: "+919811223344",
-          gender: "Male",
-          bloodGroup: "B+",
+          gender: Gender.MALE,
+          bloodGroup: BloodGroup.B_POSITIVE,
         },
       },
     },
@@ -168,14 +179,17 @@ async function main() {
     create: {
       email: "sneha.patel@example.com",
       passwordHash,
+      // Seeded accounts are ready to use (Phase 9 email verification).
+      isEmailVerified: true,
+      passwordHistory: { create: { passwordHash } },
       role: UserRole.PATIENT,
       profile: {
         create: {
           firstName: "Sneha",
           lastName: "Patel",
           phone: "+919822334455",
-          gender: "Female",
-          bloodGroup: "O+",
+          gender: Gender.FEMALE,
+          bloodGroup: BloodGroup.O_POSITIVE,
         },
       },
     },

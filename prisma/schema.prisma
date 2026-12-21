@@ -69,6 +69,44 @@ enum FileStatus {
   EXPIRED
 }
 
+/// Self-described gender on a patient profile (Phase 9).
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+/// ABO/Rh blood group on a patient profile (Phase 9).
+enum BloodGroup {
+  A_POSITIVE
+  A_NEGATIVE
+  B_POSITIVE
+  B_NEGATIVE
+  AB_POSITIVE
+  AB_NEGATIVE
+  O_POSITIVE
+  O_NEGATIVE
+}
+
+/// What a single-use emailed token proves (Phase 9).
+enum UserTokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+/// Lifecycle of a doctor's credential review (Phase 9, decision D1).
+enum VerificationRequestStatus {
+  /// Being filled in by the doctor; editable.
+  DRAFT
+  /// Waiting for an administrator; frozen.
+  SUBMITTED
+  /// Accepted: the doctor holds the verified badge.
+  APPROVED
+  /// Refused with a reason; the doctor may start a new request.
+  REJECTED
+}
+
 model User {
   id                  String    @id @default(uuid()) @db.Uuid
   email               String    @unique @db.VarChar(255)
@@ -91,12 +129,15 @@ model User {
 
   profile            Profile?
   doctor             Doctor?
-  consultations      Consultation[]      @relation("PatientConsultations")
-  prescriptions      Prescription[]      @relation("PatientPrescriptions")
-  auditLogs          AuditLog[]          @relation("UserAuditLogs")
+  consultations      Consultation[]              @relation("PatientConsultations")
+  prescriptions      Prescription[]              @relation("PatientPrescriptions")
+  auditLogs          AuditLog[]                  @relation("UserAuditLogs")
   refreshTokens      RefreshToken[]
   idempotencyRecords IdempotencyRecord[]
   fileUploads        FileUpload[]
+  userTokens         UserToken[]
+  passwordHistory    PasswordHistory[]
+  reviewedRequests   DoctorVerificationRequest[] @relation("VerificationReviewer")
 
   @@index([email])
   @@index([role])
@@ -104,18 +145,19 @@ model User {
 }
 
 model Profile {
-  id               String    @id @default(uuid()) @db.Uuid
-  userId           String    @unique @db.Uuid
-  firstName        String    @db.VarChar(100)
-  lastName         String    @db.VarChar(100)
-  phone            String?   @db.VarChar(20)
-  dateOfBirth      DateTime? @db.Date
-  gender           String?   @db.VarChar(20)
-  bloodGroup       String?   @db.VarChar(10)
-  address          String?   @db.Text
-  emergencyContact String?   @db.VarChar(50)
-  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+  id                    String      @id @default(uuid()) @db.Uuid
+  userId                String      @unique @db.Uuid
+  firstName             String      @db.VarChar(100)
+  lastName              String      @db.VarChar(100)
+  phone                 String?     @db.VarChar(20)
+  dateOfBirth           DateTime?   @db.Date
+  gender                Gender?
+  bloodGroup            BloodGroup?
+  address               String?     @db.VarChar(500)
+  emergencyContactName  String?     @db.VarChar(100)
+  emergencyContactPhone String?     @db.VarChar(20)
+  createdAt             DateTime    @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime    @updatedAt @db.Timestamptz(6)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -140,10 +182,11 @@ model Doctor {
   createdAt             DateTime @default(now()) @db.Timestamptz(6)
   updatedAt             DateTime @updatedAt @db.Timestamptz(6)
 
-  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  availabilitySlots AvailabilitySlot[]
-  consultations     Consultation[]     @relation("DoctorConsultations")
-  prescriptions     Prescription[]     @relation("DoctorPrescriptions")
+  user                 User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  availabilitySlots    AvailabilitySlot[]
+  consultations        Consultation[]              @relation("DoctorConsultations")
+  prescriptions        Prescription[]              @relation("DoctorPrescriptions")
+  verificationRequests DoctorVerificationRequest[]
 
   @@index([userId])
   @@index([isVerified])
@@ -374,7 +417,75 @@ model FileUpload {
 
   owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
 
+  licenseFor      DoctorVerificationRequest[] @relation("VerificationLicenseFile")
+  degreeFor       DoctorVerificationRequest[] @relation("VerificationDegreeFile")
+  governmentIdFor DoctorVerificationRequest[] @relation("VerificationGovernmentIdFile")
+
   @@index([ownerId, createdAt])
   @@index([status, expiresAt])
   @@map("file_uploads")
+}
+
+/// A single-use token sent by email (verification link, password reset).
+/// Only its SHA-256 digest is stored; issuing a new one deletes the user's
+/// unused tokens of the same purpose, so only the latest link works.
+model UserToken {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  purpose   UserTokenPurpose
+  tokenHash String           @unique @db.VarChar(64)
+  expiresAt DateTime         @db.Timestamptz(6)
+  usedAt    DateTime?        @db.Timestamptz(6)
+  createdAt DateTime         @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+  @@map("user_tokens")
+}
+
+/// Earlier password hashes, so the last 5 passwords can't be reused (D9).
+model PasswordHistory {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  passwordHash String   @db.VarChar(255)
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("password_history")
+}
+
+/// A doctor's application for the verified badge. At most one request per
+/// doctor is open (DRAFT or SUBMITTED): a partial unique index enforces it.
+/// licenseNumber is copied from the doctor's profile when submitted, so the
+/// reviewer approves exactly the number that was checked.
+model DoctorVerificationRequest {
+  id                  String                    @id @default(uuid()) @db.Uuid
+  doctorId            String                    @db.Uuid
+  status              VerificationRequestStatus @default(DRAFT)
+  registrationCouncil String?                   @db.VarChar(200)
+  registrationYear    Int?
+  licenseNumber       String?                   @db.VarChar(100)
+  licenseFileId       String?                   @db.Uuid
+  degreeFileId        String?                   @db.Uuid
+  governmentIdFileId  String?                   @db.Uuid
+  submittedAt         DateTime?                 @db.Timestamptz(6)
+  reviewedById        String?                   @db.Uuid
+  reviewedAt          DateTime?                 @db.Timestamptz(6)
+  rejectionReason     String?                   @db.VarChar(1000)
+  createdAt           DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime                  @updatedAt @db.Timestamptz(6)
+
+  doctor           Doctor      @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  reviewedBy       User?       @relation("VerificationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  licenseFile      FileUpload? @relation("VerificationLicenseFile", fields: [licenseFileId], references: [id], onDelete: SetNull)
+  degreeFile       FileUpload? @relation("VerificationDegreeFile", fields: [degreeFileId], references: [id], onDelete: SetNull)
+  governmentIdFile FileUpload? @relation("VerificationGovernmentIdFile", fields: [governmentIdFileId], references: [id], onDelete: SetNull)
+
+  @@index([doctorId, createdAt])
+  @@index([status, submittedAt])
+  @@map("doctor_verification_requests")
 }

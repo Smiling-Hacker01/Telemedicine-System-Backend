@@ -77,6 +77,83 @@ ${v.resetUrl}
 This link expires in ${v.expiresInMinutes} minutes and can be used once. If you didn't ask for this, no change has been made.`,
     }),
   },
+  "password-changed": {
+    subject: "Your password was changed",
+    vars: z.object({ firstName: name, resetUrl: link }).strict(),
+    render: (v: { firstName: string; resetUrl: string }) => ({
+      html: `<p>Hello ${escapeHtml(v.firstName)},</p>
+<p>The password for your account was just changed, and every device was signed out.</p>
+<p>If this wasn't you, reset your password now and contact support.</p>
+${button("Reset password", v.resetUrl)}`,
+      text: `Hello ${v.firstName},
+
+The password for your account was just changed, and every device was signed out.
+
+If this wasn't you, reset your password now and contact support:
+${v.resetUrl}`,
+    }),
+  },
+  "doctor-verification-approved": {
+    subject: "Your credentials are verified",
+    vars: z.object({ firstName: name, profileUrl: link }).strict(),
+    render: (v: { firstName: string; profileUrl: string }) => ({
+      html: `<p>Hello ${escapeHtml(v.firstName)},</p>
+<p>Our team reviewed your credentials and approved them. Your profile now shows the verified badge and patients can find and book you.</p>
+${button("View your profile", v.profileUrl)}`,
+      text: `Hello ${v.firstName},
+
+Our team reviewed your credentials and approved them. Your profile now shows the verified badge and patients can find and book you.
+
+View your profile: ${v.profileUrl}`,
+    }),
+  },
+  "doctor-verification-rejected": {
+    subject: "Your verification request needs changes",
+    vars: z
+      .object({
+        firstName: name,
+        reason: z.string().trim().min(1).max(1000),
+        requestUrl: link,
+      })
+      .strict(),
+    render: (v: { firstName: string; reason: string; requestUrl: string }) => ({
+      html: `<p>Hello ${escapeHtml(v.firstName)},</p>
+<p>Our team reviewed your verification request and could not approve it yet. The reviewer wrote:</p>
+<blockquote>${escapeHtml(v.reason)}</blockquote>
+<p>You can correct the details and submit a new request.</p>
+${button("Start a new request", v.requestUrl)}`,
+      text: `Hello ${v.firstName},
+
+Our team reviewed your verification request and could not approve it yet. The reviewer wrote:
+
+${v.reason}
+
+You can correct the details and submit a new request: ${v.requestUrl}`,
+    }),
+  },
+  "doctor-verification-revoked": {
+    subject: "Your verified badge was removed",
+    vars: z
+      .object({
+        firstName: name,
+        reason: z.string().trim().min(1).max(1000),
+        requestUrl: link,
+      })
+      .strict(),
+    render: (v: { firstName: string; reason: string; requestUrl: string }) => ({
+      html: `<p>Hello ${escapeHtml(v.firstName)},</p>
+<p>The verified badge on your profile was removed, so patients can't find or book you until your credentials are reviewed again.</p>
+<blockquote>${escapeHtml(v.reason)}</blockquote>
+${button("Submit your credentials", v.requestUrl)}`,
+      text: `Hello ${v.firstName},
+
+The verified badge on your profile was removed, so patients can't find or book you until your credentials are reviewed again.
+
+${v.reason}
+
+Submit your credentials: ${v.requestUrl}`,
+    }),
+  },
   "booking-confirmed": {
     subject: "Your consultation is booked",
     vars: z

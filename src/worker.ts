@@ -30,6 +30,7 @@ import {
 } from "./infrastructure/jobs/job-worker.js";
 import { runBookingMaintenance } from "./modules/bookings/booking-maintenance.js";
 import { filesService } from "./modules/files/files.service.js";
+import { identityService } from "./modules/auth/identity.service.js";
 
 async function main() {
   initSentry();
@@ -40,6 +41,7 @@ async function main() {
     sms: createSmsSender(),
     runBookingMaintenance: () => runBookingMaintenance(),
     cleanupExpiredUploads: () => filesService.cleanupExpiredUploads(),
+    cleanupStaleTokens: () => identityService.cleanupStaleTokens(),
   });
 
   const queue = new BullMqJobQueue();
