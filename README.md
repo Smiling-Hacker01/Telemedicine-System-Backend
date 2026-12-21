@@ -141,7 +141,7 @@ npm run db:seed
 ### Step 5: Start the Development Server and the Job Worker
 ```bash
 npm run dev          # API
-npm run dev:worker   # background jobs: email, SMS, booking expiry, upload cleanup
+npm run dev:worker   # background jobs: email, SMS, booking expiry, slot generation, upload cleanup
 ```
 The API only enqueues work; the worker (`src/worker.ts`, `node dist/worker.js` in production, the `worker` service in `docker-compose.yml`) runs it. Unpaid bookings expire only while a worker is running. Outside production both processes create the storage bucket if it is missing.
 
@@ -210,6 +210,7 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 7. `payments`: Transaction IDs, amounts, settlement status (`INITIATED`, `PENDING`, `SUCCESS`, `FAILED`, `REFUND_PENDING`, `REFUNDED`).
 8. `audit_logs`: Regulatory audit trail capturing actor, action, resource, outcome, and correlation ID.
 9. `idempotency_records`: Per-user `Idempotency-Key` reservations and stored responses (24-hour retention).
+  `schedule_templates` (doctors' weekly hours) and `specialties` (the search catalogue) (Phase 10).
   `user_tokens` (hashed emailed tokens), `password_history` and `doctor_verification_requests` (Phase 9).
   `payment_webhook_events`: every verified provider event by `eventId`, so a redelivered event is applied at most once.
 
@@ -231,12 +232,12 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 | `/api/v1/auth` | Register (patient or doctor), login, refresh (rotating), logout, logout-all, MFA setup → verify (returns recovery codes), MFA login, recovery login, MFA disable; email verification and resend; forgot, reset and change password. | Lockout after 5 failed attempts (password or MFA); RFC 6238 TOTP; 10 single-use hashed recovery codes; single-use MFA tickets; refresh-token reuse detection; admins must use MFA; emailed tokens are hashed and single-use; the last 5 passwords can't be reused. |
 | `/api/v1/doctors` | Profile creation, update (audited with the changed fields), public lookup (verified doctors only), verification requests (`/me/verification-requests`: draft → submit). | RBAC (`DOCTOR`, `ADMIN`); the public view carries no contact or personal fields. |
 | `/api/v1/patients` | The patient's own profile (`GET`/`PATCH /me/profile`). | `PATIENT` only; every change audited by field name. |
-| `/api/v1/availability` | Single slot creation, bulk slot generator in the doctor's `timezone` (re-opens cancelled slots), slot cancellation; the public list needs `doctorId` or a date range (≤ 31 days unscoped), is paginated (max 500) and shows verified doctors only. | Per-doctor advisory lock makes the overlap check and insert atomic; a booked or held slot cannot be withdrawn. |
-| `/api/v1/bookings` | Booking (verified doctors only, patients with a verified email), patient and doctor booking history, cancellation and rebooking; unpaid bookings expire after `PAYMENT_HOLD_MINUTES`. | **Slot row lock (`SELECT ... FOR UPDATE`) plus a unique active-booking index**; retries on serialization errors; per-user `Idempotency-Key` reserved before the request runs and replayed after. |
+| `/api/v1/availability` | Weekly schedule templates (`/templates`), turned into slots two weeks ahead by the worker; single slot creation, bulk slot generator in the doctor's `timezone` (re-opens cancelled slots), slot cancellation; the public list needs `doctorId` or a date range (≤ 31 days unscoped), is paginated (max 500) and shows verified doctors only. | Per-doctor advisory lock makes the overlap check and insert atomic; a booked or held slot cannot be withdrawn; template changes never touch booked slots or a doctor's days off. |
+| `/api/v1/bookings` | Booking (verified doctors only, patients with a verified email), patient and doctor booking history, lookup by reference (`/by-reference/:reference`), rescheduling (same doctor, at least 2 h before, at most twice, the payment stays), cancellation and rebooking; unpaid bookings expire after `PAYMENT_HOLD_MINUTES`. | **Slot row lock (`SELECT ... FOR UPDATE`) plus a unique active-booking index**; retries on serialization errors; per-user `Idempotency-Key` reserved before the request runs and replayed after. |
 | `/api/v1/consultations`| Lifecycle transitions (`SCHEDULED` -> `IN_PROGRESS` -> `COMPLETED`, `NO_SHOW`, `CANCELLED` with a reason); clinical notes (`PATCH /:id/notes`, assigned doctor, `IN_PROGRESS` or within 24 h of completion). | Every read audited (`CONSULTATION_VIEWED`, refusals too); notes encrypted at rest; One state machine; only the payment (or an audited admin override) confirms a booking; concurrent changes get `409`. |
 | `/api/v1/prescriptions`| Prescription issuance, consultation prescription retrieval (with `signatureValid`). | **AES-256-GCM encrypted PHI**; HMAC signature v2 under a dedicated key, verified on every read; tampered data is `409 PRESCRIPTION_INTEGRITY_FAILURE`; reads audited; BOLA access control. |
 | `/api/v1/payments` | Payment initiation (patient), status polling (`/consultation/:consultationId`), webhook (`/payments/webhook`), non-production sandbox (`/sandbox/:paymentId/complete`). | **HMAC-SHA256 over the raw body with a timestamp (replay window)**; event dedup by `eventId`; payment state machine; exact amount and currency check; a late payment on a cancelled booking becomes a refund. |
-| `/api/v1/search` | Search verified doctors by specialty (case-insensitive), rating, fee range, and available date (a day in `tz`, from now on). | Versioned Redis cache, invalidated by every doctor and slot change; works without Redis; stable paging. |
+| `/api/v1/search` | Search verified doctors by specialty (case-insensitive), rating, fee range, and available date (a day in `tz`, from now on); each result shows the doctor's `nextAvailableSlot`. The specialties catalogue is at `/api/v1/specialties`. | Versioned Redis cache, invalidated by every doctor and slot change; works without Redis; stable paging. |
 | `/api/v1/admin` | Platform KPI analytics, audit logs (filters: action, resource, actor, outcome, `from`/`to`), doctor list (`/doctors?verified=&q=`), verification queue (`/verification-requests`: approve, reject; `/doctors/:id/revoke-verification`), user management (`/users`: search, deactivate, activate, unlock, reset MFA), any doctor by id (`/doctors/:id`), all bookings (`/bookings?status=&doctorId=&patientId=&from=&to=`). | Strict `ADMIN` role and an MFA-verified session; no notes in booking lists; zero plaintext PHI in audit logs. |
 
 ---

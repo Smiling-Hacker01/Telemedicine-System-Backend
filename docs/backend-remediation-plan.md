@@ -434,6 +434,21 @@ Edge cases: an expired token, an already-used token, a token for a deleted user,
 
 Edge cases: rescheduling to a slot taken by someone else at the same moment (concurrency test), rescheduling to the same slot, rescheduling after the consultation started → 409, timezone/DST correctness for template generation.
 
+**As built (Phase 10):**
+
+- **Templates** (`schedule_templates`): `GET/POST /availability/templates`, `PATCH/DELETE /availability/templates/:id`. Creating or changing one applies it at once; the worker's daily `availability.generate` job applies all of them, 14 local days ahead with today included. One declarative `sync` does both: it compares the slots a template has with the ones it should have, so repeated or concurrent runs change nothing. The slots are read in one query and inserted together, under the same per-doctor advisory lock as manual creation.
+- **What a template never overrides:** a booked slot (it is marked `closeOnRelease` if it no longer fits, and closes instead of re-opening when the booking ends), a slot the doctor opened by hand, and a slot the doctor cancelled after making the template (`cancelledAt`). Slots withdrawn by a template change can come back.
+- **Limits:** at most 50 templates per doctor. Templates with the same weekday and zone may not overlap (409); across zones, generation skips overlapping windows. Working hours can't cross midnight (use two templates; `24:00` is allowed as the end).
+- **Job failures:** each doctor is a separate transaction. One failure doesn't stop the others, but the job fails at the end so it reaches the dead letters and Sentry. Deactivated doctors are skipped; unverified doctors get slots, hidden from the public (D5).
+- **Rescheduling:** the patient only, and only a `SCHEDULED` booking; an unpaid one can be cancelled and booked again. A refusal is `409 RESCHEDULE_NOT_ALLOWED` with `errors.reason` = `NOT_SCHEDULED`, `TOO_LATE`, `LIMIT_REACHED`, `SAME_SLOT` or `DIFFERENT_DOCTOR`. The new slot is claimed by the same code as a new booking, including taking over a lapsed unpaid one. The fee paid stays, even if the doctor's fee changed. `Idempotency-Key` is supported.
+- **Cancelling now re-reads the slot:** a booking can move, so a cancellation checks after locking that the booking is still on the slot it locked, and starts over if not.
+- **By reference:** the same access rules and audit as by id. The reference is matched in any letter case.
+- **Specialties:** a catalogue of 16 names filled by the migration, cached in Redis. A doctor's own specialties stay free text. There is no admin screen for the catalogue; changing it takes a migration.
+- **Search cards:** `nextAvailableSlot` (first open slot from now, or on `availableDate`) comes from one `LATERAL` query. Search results are now cached for at most 60 seconds, and never past the start of a slot they show.
+- **Found on the way (fixed), P10-01:** a doctor deactivated by an administrator stayed in search and could still be booked. Deactivated doctors are now off the public site, and booking one is `409 DOCTOR_UNAVAILABLE`. Existing bookings are left for an administrator to cancel.
+- **Found on the way (fixed), P10-02:** the typecheck never covered `tests/`, because `tsconfig.json` excludes that folder. `npm run typecheck`, which CI runs, now uses `tsconfig.test.json`; the 10 type errors it found in earlier tests are fixed. None hid a failing test.
+- **Not included:** emails or notifications about a reschedule. Booking notifications are Phase 13.
+
 ### Phase 11: Consultation delivery
 
 - **Video and audio:** `POST /consultations/:id/room-token` issues a **LiveKit** token. The room name is the consultation id, the identity is the user id, and the token lasts 2 h. It's only issued to the patient or assigned doctor, only while `SCHEDULED` (within 10 minutes of the start time) or `IN_PROGRESS`. A **LiveKit** dev container is added to docker-compose. A LiveKit webhook records join/leave events; the doctor joining can move the booking to `IN_PROGRESS` automatically.
@@ -552,6 +567,10 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | Profile: `gender` and `bloodGroup` are enums (`FEMALE`, `O_POSITIVE`), `dateOfBirth` is `YYYY-MM-DD`, `emergencyContact` is split into `emergencyContactName` and `emergencyContactPhone` | 9 |
 | `/admin/*` answers 401/403 before validating the request; `mfa/disable` can answer `403 ACCOUNT_LOCKED` | 9 |
 | New env `APP_PUBLIC_URL` (must be https when `NODE_ENV=production`, or start-up fails), `EMAIL_VERIFICATION_TTL_HOURS`, `PASSWORD_RESET_TTL_MIN` | 9 |
+| Search results: each doctor carries `nextAvailableSlot` (`{ id, startTime, endTime }` or `null`) | 10 |
+| Consultations carry `rescheduleCount`; a booking's `slotId` and scheduled times can now change | 10 |
+| New `POST /bookings/:id/reschedule`, `GET /bookings/by-reference/:reference`, `/availability/templates` and `GET /specialties` | 10 |
+| Deactivated doctors: absent from search and slot lists, `404` on their public profile, `409 DOCTOR_UNAVAILABLE` when booking | 10 |
 
 ---
 

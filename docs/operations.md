@@ -134,7 +134,7 @@ sum(increase(amrutam_consultation_bookings_total[1h]))
 - **Symptom**: emails or SMS not arriving; unpaid bookings not expiring; `Job gave up` log lines; Sentry events tagged `job`.
 - **Model**: the API enqueues on the BullMQ queue `amrutam-jobs` (Redis keys `${REDIS_KEY_PREFIX}bull:amrutam-jobs:*`); one or more worker processes (`node dist/worker.js`) run the jobs. A job is retried `JOB_MAX_ATTEMPTS` times with exponential backoff (5 s, 10 s, 20 s, ...). A bad payload, a refused recipient or another 4xx outcome fails at once. A job that gives up stays in the queue's failed set (the dead letters) for 7 days; completed jobs are kept for 1 hour.
 - **Diagnosis**:
-  1. Is a worker running? Its log shows `Job worker started`; recurring schedules exist: `redis-cli KEYS "amrutam:bull:amrutam-jobs:repeat:*"` → `bookings.maintenance`, `files.cleanup`, `auth.tokens.cleanup`.
+  1. Is a worker running? Its log shows `Job worker started`; recurring schedules exist: `redis-cli KEYS "amrutam:bull:amrutam-jobs:repeat:*"` → `bookings.maintenance`, `files.cleanup`, `auth.tokens.cleanup`, `availability.generate`.
   2. Backlog and dead letters: `redis-cli LLEN amrutam:bull:amrutam-jobs:wait`, `redis-cli ZCARD amrutam:bull:amrutam-jobs:failed`.
   3. Why a job failed: `redis-cli HGET amrutam:bull:amrutam-jobs:<jobId> failedReason` (payloads may hold an email address or phone number, and verification or password-reset emails hold a live link until it expires: treat Redis as sensitive).
 - **Remediation**:
@@ -164,3 +164,11 @@ sum(increase(amrutam_consultation_bookings_total[1h]))
 - **Only administrator lost MFA**: no API path exists by design (an administrator can't reset themselves). Keep at least two active administrators.
 - **Doctor verification**: `GET /api/v1/admin/verification-requests` lists what is waiting, oldest first; open documents with `GET /api/v1/files/:id/download`. A `409` on approve that mentions the licence number means it changed after submission: reject the request so the doctor can submit again.
 - Every action above needs a `reason` (approval: an optional `note`) and is in `/api/v1/admin/audit-logs`.
+
+### Runbook 8: Schedule Templates and Slots
+- **Model**: `availability.generate` runs daily and logs `Schedule template run` with the number of doctors, failures and slots. It keeps 14 days of slots open, so a missed day is harmless.
+- **A doctor has no new slots**: check that a worker is running (Runbook 4), that the account is active, and that the template's effective dates cover the period. Changing the template (`PATCH /availability/templates/:id`) also applies it at once.
+- **The job is in the dead letters**: `Could not generate slots` in the worker log names each doctor that failed; the others were done. Running it again is safe.
+- **A slot is missing on one day**: the doctor cancelled it (`availability_slots."cancelledAt"` is set), or it overlaps another slot. Creating the slot by hand re-opens it.
+- **Changing the specialties catalogue**: add a migration, then `redis-cli DEL "amrutam:specialties:v1"` (or wait for `CACHE_DEFAULT_TTL_SEC`).
+- **Deactivating a doctor** hides them and stops new bookings at once. Their existing bookings stay: list them with `GET /admin/bookings?doctorId=` and cancel them, which refunds the patients.

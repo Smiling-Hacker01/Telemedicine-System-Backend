@@ -86,4 +86,14 @@ Status: `open`, `in progress`, `partial` (the regression test passes; part of th
 | Patient profile | `patient-profile.integration`, `phase9-core` |
 | Leaks and contract for every new route | leak scanner, `openapi-contract` |
 
+**Phase 10 (scheduling):** no register bug; two found on the way. P10-01: a deactivated doctor stayed searchable and bookable (test: `rescheduling.integration › P10-01`). P10-02: the typecheck skipped `tests/`; it now covers them, locally and in CI.
+
+| Phase 10 component | Tests |
+| :--- | :--- |
+| Template windows, DST, overlap rules, reschedule rules, cache TTL | `phase10-core` |
+| Templates, daily job, days off, booked slots, races with bookings | `schedule-templates.integration` |
+| Rescheduling (limits, races for one slot, swaps, races with cancellation), by reference, specialties, search cards | `rescheduling.integration` |
+| The whole flow over HTTP | journey J7 |
+| Leaks and contract for every new route | leak scanner, `openapi-contract` |
+
 **Register closed (Phase 7):** all 53 audited bugs are fixed. No `knownBug` remains, and `SHOW_KNOWN_BUGS=1 npx vitest run tests/regression` passes 70/70. QA-08 stays marked partial only because the real payment gateway checkout is the Phase 12 feature; its bug (no way to learn a payment's status) is fixed. Phases 8–13 are the audit-gap features.
