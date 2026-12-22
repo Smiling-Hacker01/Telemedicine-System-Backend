@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ConsultationStatus } from "@prisma/client";
-import { text } from "../../shared/validation/schemas.js";
+import { text, uuid } from "../../shared/validation/schemas.js";
 
 /**
  * Strict: clinical notes have their own endpoint and rules (QA-39), so a
@@ -30,6 +30,23 @@ export const updateConsultationNotesSchema = z
     clinicalNotes: text(1, 5000),
   })
   .strict();
+
+export const addAttachmentSchema = z
+  .object({ fileId: uuid("fileId") })
+  .strict();
+
+/** The pre-visit form (Phase 11). An empty list means "none". */
+export const intakeAnswersSchema = z
+  .object({
+    symptoms: text(3, 2000),
+    /** In the patient's words: "3 weeks", "since childhood". */
+    duration: text(1, 200),
+    currentMedicines: z.array(text(1, 200)).max(50),
+    allergies: z.array(text(1, 200)).max(50),
+    notes: text(1, 2000).nullable().default(null),
+  })
+  .strict();
+export type IntakeAnswers = z.infer<typeof intakeAnswersSchema>;
 
 export type UpdateConsultationStatusInput = z.infer<
   typeof updateConsultationStatusSchema

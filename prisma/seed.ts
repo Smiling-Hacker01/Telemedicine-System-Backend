@@ -4,7 +4,10 @@ import {
   SlotStatus,
   ConsultationStatus,
   PaymentStatus,
+  Gender,
+  BloodGroup,
 } from "@prisma/client";
+import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { encryptData } from "../src/shared/security/crypto.js";
 import { signPrescription } from "../src/modules/prescriptions/prescription-signature.js";
@@ -41,6 +44,9 @@ async function main() {
     create: {
       email: "admin@amrutam.co.in",
       passwordHash,
+      // Seeded accounts are ready to use (Phase 9 email verification).
+      isEmailVerified: true,
+      passwordHistory: { create: { passwordHash } },
       role: UserRole.ADMIN,
       profile: {
         create: {
@@ -64,8 +70,6 @@ async function main() {
       experienceYears: 14,
       consultationFee: 750.0,
       bio: "Senior Ayurvedic physician specializing in holistic gut microbiome restoration, chronic acidity, and classical Panchakarma detoxification protocols.",
-      rating: 4.95,
-      totalReviews: 128,
     },
     {
       email: "dr.ananya@amrutam.co.in",
@@ -76,8 +80,6 @@ async function main() {
       experienceYears: 9,
       consultationFee: 600.0,
       bio: "Specialist in Ayurvedic skin therapies, hormonal balance, lifestyle counseling, and chronic eczema management.",
-      rating: 4.88,
-      totalReviews: 94,
     },
     {
       email: "dr.rajesh@amrutam.co.in",
@@ -88,8 +90,6 @@ async function main() {
       experienceYears: 16,
       consultationFee: 850.0,
       bio: "Expert Ayurvedic orthopedics consultant focusing on arthritis, spondylosis, and herbal pain management without steroid intervention.",
-      rating: 4.92,
-      totalReviews: 210,
     },
   ];
 
@@ -107,6 +107,9 @@ async function main() {
       create: {
         email: doc.email,
         passwordHash,
+        // Seeded accounts are ready to use (Phase 9 email verification).
+        isEmailVerified: true,
+        passwordHistory: { create: { passwordHash } },
         role: UserRole.DOCTOR,
         profile: {
           create: {
@@ -123,8 +126,6 @@ async function main() {
             consultationFee: doc.consultationFee,
             bio: doc.bio,
             isVerified: true,
-            rating: doc.rating,
-            totalReviews: doc.totalReviews,
           },
         },
       },
@@ -149,14 +150,17 @@ async function main() {
     create: {
       email: "rahul.verma@example.com",
       passwordHash,
+      // Seeded accounts are ready to use (Phase 9 email verification).
+      isEmailVerified: true,
+      passwordHistory: { create: { passwordHash } },
       role: UserRole.PATIENT,
       profile: {
         create: {
           firstName: "Rahul",
           lastName: "Verma",
           phone: "+919811223344",
-          gender: "Male",
-          bloodGroup: "B+",
+          gender: Gender.MALE,
+          bloodGroup: BloodGroup.B_POSITIVE,
         },
       },
     },
@@ -168,14 +172,17 @@ async function main() {
     create: {
       email: "sneha.patel@example.com",
       passwordHash,
+      // Seeded accounts are ready to use (Phase 9 email verification).
+      isEmailVerified: true,
+      passwordHistory: { create: { passwordHash } },
       role: UserRole.PATIENT,
       profile: {
         create: {
           firstName: "Sneha",
           lastName: "Patel",
           phone: "+919822334455",
-          gender: "Female",
-          bloodGroup: "O+",
+          gender: Gender.FEMALE,
+          bloodGroup: BloodGroup.O_POSITIVE,
         },
       },
     },
@@ -231,9 +238,12 @@ async function main() {
 }
 
 async function seedDemoConsultation(
-  demoDoctor: { id: string; licenseNumber: string },
+  demoDoctor: { id: string; licenseNumber: string; userId: string },
   patientId: string,
 ) {
+  const profile = await prisma.profile.findUniqueOrThrow({
+    where: { userId: demoDoctor.userId },
+  });
   const demoSlotStart = new Date(Date.now() - 3600000);
   const demoSlotEnd = new Date(Date.now() - 1800000);
 
@@ -247,8 +257,10 @@ async function seedDemoConsultation(
       },
     });
 
+    const demoConsultationId = randomUUID();
     const demoConsultation = await tx.consultation.create({
       data: {
+        id: demoConsultationId,
         bookingReference: DEMO_BOOKING_REFERENCE,
         patientId,
         doctorId: demoDoctor.id,
@@ -259,7 +271,7 @@ async function seedDemoConsultation(
         scheduledEndTime: demoSlotEnd,
         actualStartTime: demoSlotStart,
         actualEndTime: demoSlotEnd,
-        meetingLink: `https://meet.amrutam.co.in/room/${DEMO_BOOKING_REFERENCE}`,
+        meetingLink: `${env.APP_PUBLIC_URL}/consultations/${demoConsultationId}`,
         // Encrypted at rest (QA-39).
         notes: encryptData(
           "Digestive sluggishness after meals for three weeks.",
@@ -280,6 +292,7 @@ async function seedDemoConsultation(
         currency: "INR",
         status: PaymentStatus.SUCCESS,
         transactionId: "txn_demo_789456123",
+        paidAt: demoSlotStart,
         idempotencyKey: `idem_seed_${demoConsultation.id}`,
       },
     });
@@ -341,12 +354,30 @@ async function seedDemoConsultation(
         digitalSignature: signature,
         signatureVersion,
         version: 1,
+        doctorName: `${profile.firstName} ${profile.lastName}`,
+        licenseNumber: demoDoctor.licenseNumber,
         isImmutable: true,
       },
     });
 
+    // The patient's review (Phase 13). A rating comes only from reviews, so
+    // this one review is the doctor's whole rating.
+    await tx.review.create({
+      data: {
+        consultationId: demoConsultation.id,
+        doctorId: demoDoctor.id,
+        patientId,
+        rating: 5,
+        comment: "Clear advice and a diet plan that was easy to follow.",
+      },
+    });
+    await tx.doctor.update({
+      where: { id: demoDoctor.id },
+      data: { rating: 5, totalReviews: 1 },
+    });
+
     console.log(
-      `✓ Seeded Demo Consultation & Encrypted Prescription (${demoConsultation.bookingReference})`,
+      `✓ Seeded Demo Consultation, Encrypted Prescription and Review (${demoConsultation.bookingReference})`,
     );
   });
 }

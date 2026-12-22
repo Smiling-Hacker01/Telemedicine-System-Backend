@@ -4,7 +4,7 @@
  * handlers and the inline job queue.
  */
 import { describe, expect, it } from "vitest";
-import { ZodError } from "zod";
+import { ZodError, z } from "zod";
 import type { ErrorEvent } from "@sentry/node";
 import { sniffContentType } from "../../src/modules/files/magic-bytes.js";
 import { createUploadSchema } from "../../src/modules/files/files.schemas.js";
@@ -155,7 +155,8 @@ describe("upload request", () => {
 
   it("the file DTO never exposes the storage key or owner", () => {
     const now = new Date("2030-01-01T00:00:00Z");
-    const dto = fileSchema.parse(
+    const dto = z.encode(
+      fileSchema,
       toFileDto({
         id: "f",
         ownerId: "owner",
@@ -207,6 +208,49 @@ describe("email templates", () => {
       timeZone: "Asia/Kolkata",
       refundPending: true,
     },
+    "booking-rescheduled": {
+      firstName: "Asha",
+      doctorName: "Dr. Vaidya",
+      bookingReference: "AMR-123",
+      startsAt,
+      timeZone: "Asia/Kolkata",
+      manageUrl: "https://app.example/bookings/1",
+    },
+    "payment-receipt": {
+      firstName: "Asha",
+      bookingReference: "AMR-123",
+      amount: "750.00",
+      currency: "INR",
+      paidAt: startsAt,
+      timeZone: "Asia/Kolkata",
+      manageUrl: "https://app.example/bookings/1",
+    },
+    "consultation-reminder": {
+      firstName: "Asha",
+      withName: "Dr. Vaidya",
+      startsAt,
+      timeZone: "Asia/Kolkata",
+      lead: "1h",
+      joinUrl: "https://app.example/consultations/1",
+    },
+    "password-changed": {
+      firstName: "Asha",
+      resetUrl: "https://app.example/forgot-password",
+    },
+    "doctor-verification-approved": {
+      firstName: "Asha",
+      profileUrl: "https://app.example/doctor/profile",
+    },
+    "doctor-verification-rejected": {
+      firstName: "Asha",
+      reason: "The licence scan is unreadable",
+      requestUrl: "https://app.example/doctor/verification",
+    },
+    "doctor-verification-revoked": {
+      firstName: "Asha",
+      reason: "Registration lapsed",
+      requestUrl: "https://app.example/doctor/verification",
+    },
   } as const;
 
   it("renders every template with all its variables, in HTML and text", () => {
@@ -217,6 +261,9 @@ describe("email templates", () => {
       for (const [key, value] of Object.entries(vars[name])) {
         if (
           key === "startsAt" ||
+          key === "paidAt" ||
+          // Shown as words ("in about an hour"), checked in phase13-core.
+          key === "lead" ||
           key === "timeZone" ||
           typeof value === "boolean"
         )
@@ -429,6 +476,14 @@ describe("job handlers", () => {
       sms: overrides.sms ?? { send: async () => ({ id: "sms-1" }) },
       runBookingMaintenance: noop,
       cleanupExpiredUploads: noop,
+      cleanupStaleTokens: noop,
+      generateSlots: noop,
+      closeVideoRoom: noop,
+      submitRefund: noop,
+      issueInvoice: noop,
+      sweepPayments: noop,
+      dispatchNotification: noop,
+      sweepNotifications: noop,
     });
   const email = {
     to: "asha@example.com",
@@ -484,7 +539,7 @@ describe("job handlers", () => {
       send: async () => Promise.reject(new Error("ECONNREFUSED")),
     };
     const sendEmail = handlers({ mailer: failing })["email.send"];
-    const err = await sendEmail(email).catch((e) => e);
+    const err = (await sendEmail(email).catch((e) => e)) as Error;
     expect(err).not.toBeInstanceOf(PermanentJobError);
     expect(err.message).toBe("ECONNREFUSED");
 
@@ -523,6 +578,14 @@ describe("inline job queue", () => {
           sms: { send: async () => ({ id: "s" }) },
           runBookingMaintenance: async () => 0,
           cleanupExpiredUploads: async () => 0,
+          cleanupStaleTokens: async () => 0,
+          generateSlots: async () => 0,
+          closeVideoRoom: async () => 0,
+          submitRefund: async () => 0,
+          issueInvoice: async () => 0,
+          sweepPayments: async () => 0,
+          dispatchNotification: async () => 0,
+          sweepNotifications: async () => 0,
         }),
         3,
       ),

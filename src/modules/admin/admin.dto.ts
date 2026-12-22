@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { AuditOutcome } from "@prisma/client";
+import { AuditOutcome, UserRole } from "@prisma/client";
+import type { AdminUserRecord } from "./admin-users.service.js";
 import { dateTime, decimalString } from "../../shared/http/response-schemas.js";
 import { consultationSummarySchema } from "../consultations/consultations.dto.js";
 
@@ -13,7 +14,7 @@ export const dashboardSchema = z.object({
     totalRevenue: decimalString,
     totalSuccessfulTransactions: z.number().int(),
   }),
-  consultationBreakdown: z.record(z.number().int()),
+  consultationBreakdown: z.record(z.string(), z.number().int()),
   /** Summaries only: no notes (the dashboard is not a clinical view). */
   recentBookings: z.array(consultationSummarySchema),
 });
@@ -48,3 +49,48 @@ export const auditLogSchema = z.object({
     })
     .nullable(),
 });
+
+/** An account as administrators manage it. No password, MFA secret or PII beyond the name. */
+export const adminUserSchema = z.object({
+  id: z.string(),
+  email: z.string(),
+  role: z.nativeEnum(UserRole),
+  firstName: z.string().nullable(),
+  lastName: z.string().nullable(),
+  isActive: z.boolean(),
+  emailVerified: z.boolean(),
+  mfaEnabled: z.boolean(),
+  failedLoginAttempts: z.number().int(),
+  locked: z.boolean(),
+  lockedUntil: dateTime.nullable(),
+  doctorId: z.string().nullable(),
+  doctorVerified: z.boolean().nullable(),
+  createdAt: dateTime,
+  updatedAt: dateTime,
+});
+
+export type AdminUserDto = z.output<typeof adminUserSchema>;
+
+export function toAdminUser(
+  u: AdminUserRecord,
+  now = new Date(),
+): AdminUserDto {
+  const locked = u.lockedUntil !== null && u.lockedUntil > now;
+  return {
+    id: u.id,
+    email: u.email,
+    role: u.role,
+    firstName: u.profile?.firstName ?? null,
+    lastName: u.profile?.lastName ?? null,
+    isActive: u.isActive,
+    emailVerified: u.isEmailVerified,
+    mfaEnabled: u.mfaEnabled,
+    failedLoginAttempts: u.failedLoginAttempts,
+    locked,
+    lockedUntil: locked ? u.lockedUntil : null,
+    doctorId: u.doctor?.id ?? null,
+    doctorVerified: u.doctor?.isVerified ?? null,
+    createdAt: u.createdAt,
+    updatedAt: u.updatedAt,
+  };
+}

@@ -1,5 +1,6 @@
 import { AvailabilitySlot, Prisma, SlotStatus } from "@prisma/client";
 import { prisma } from "../../config/database.js";
+import { PUBLIC_DOCTOR } from "../doctors/doctors.repository.js";
 
 type Db = Prisma.TransactionClient | typeof prisma;
 
@@ -62,7 +63,14 @@ export class AvailabilityRepository {
     if (cancelled) {
       const slot = await tx.availabilitySlot.update({
         where: { id: cancelled.id },
-        data: { status: SlotStatus.AVAILABLE, heldUntil: null },
+        // Opened by hand, so it no longer follows a template (Phase 10).
+        data: {
+          status: SlotStatus.AVAILABLE,
+          heldUntil: null,
+          cancelledAt: null,
+          closeOnRelease: false,
+          templateId: null,
+        },
       });
       return { kind: "reactivated", slot };
     }
@@ -77,7 +85,7 @@ export class AvailabilityRepository {
     return { kind: "created", slot };
   }
 
-  /** Public listing: only slots of verified doctors (unverified ones cannot be booked). */
+  /** Public listing: only slots of public doctors (others cannot be booked). */
   async findSlots(filters: {
     doctorId?: string;
     startDate?: Date;
@@ -89,7 +97,7 @@ export class AvailabilityRepository {
     const where: Prisma.AvailabilitySlotWhereInput = {
       doctorId: filters.doctorId,
       status: filters.status,
-      doctor: { isVerified: true },
+      doctor: PUBLIC_DOCTOR,
       startTime: { gte: filters.startDate, lte: filters.endDate },
     };
     const [items, total] = await Promise.all([

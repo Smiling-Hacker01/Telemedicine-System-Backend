@@ -52,6 +52,8 @@ export const consultationSchema = z.object({
   slotId: z.string(),
   scheduledStartTime: dateTime,
   scheduledEndTime: dateTime,
+  /** At most 2 (POST /bookings/:id/reschedule). */
+  rescheduleCount: z.number().int(),
   actualStartTime: dateTime.nullable(),
   actualEndTime: dateTime.nullable(),
   paymentDueAt: dateTime.nullable(),
@@ -64,6 +66,8 @@ export const consultationSchema = z.object({
   clinicalNotes: z.string().nullable(),
   clinicalNotesUpdatedAt: dateTime.nullable(),
   hasPrescription: z.boolean(),
+  /** The patient sent the pre-visit form (GET /consultations/:id/intake). */
+  hasIntake: z.boolean(),
   createdAt: dateTime,
   updatedAt: dateTime,
   doctor: publicDoctorSchema.optional(),
@@ -78,7 +82,7 @@ export const consultationSummarySchema = consultationSchema.omit({
   clinicalNotes: true,
 });
 
-export type ConsultationDto = z.input<typeof consultationSchema>;
+export type ConsultationDto = z.output<typeof consultationSchema>;
 
 /** Loads everything `toConsultationDto` can show, and nothing it cannot. */
 export const consultationViewInclude = {
@@ -91,7 +95,8 @@ export const consultationViewInclude = {
   },
   slot: true,
   payment: true,
-  prescription: { select: { id: true } },
+  prescriptions: { select: { id: true }, take: 1 },
+  intake: { select: { id: true } },
 } satisfies Prisma.ConsultationInclude;
 
 export type ConsultationView = Prisma.ConsultationGetPayload<{
@@ -107,7 +112,8 @@ export type ConsultationLike = Consultation & {
   };
   slot?: AvailabilitySlot;
   payment?: Payment | null;
-  prescription?: { id: string } | null;
+  prescriptions?: Array<{ id: string }>;
+  intake?: { id: string } | null;
 };
 
 export function toConsultationDto(
@@ -125,6 +131,7 @@ export function toConsultationDto(
     slotId: c.slotId,
     scheduledStartTime: c.scheduledStartTime,
     scheduledEndTime: c.scheduledEndTime,
+    rescheduleCount: c.rescheduleCount,
     actualStartTime: c.actualStartTime,
     actualEndTime: c.actualEndTime,
     paymentDueAt: c.paymentDueAt,
@@ -141,7 +148,8 @@ export function toConsultationDto(
         })
       : null,
     clinicalNotesUpdatedAt: c.clinicalNotesUpdatedAt,
-    hasPrescription: Boolean(c.prescription),
+    hasPrescription: Boolean(c.prescriptions?.length),
+    hasIntake: Boolean(c.intake),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,
     ...(c.doctor ? { doctor: toPublicDoctor(c.doctor) } : {}),

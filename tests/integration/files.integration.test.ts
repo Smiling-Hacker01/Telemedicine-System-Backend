@@ -18,44 +18,7 @@ import { MAX_PENDING_UPLOADS_PER_USER } from "../../src/modules/files/files.purp
 import { FixedClock } from "../../src/shared/time/clock.js";
 import { ServiceUnavailableError } from "../../src/shared/errors/app-error.js";
 import { TestData, authHeader, buildTestApp } from "../helpers/index.js";
-
-const PDF = Buffer.concat([
-  Buffer.from(
-    "%PDF-1.4\n%âãÏÓ\n1 0 obj << /Type /Catalog >> endobj\n",
-    "latin1",
-  ),
-  Buffer.alloc(200, 0x20),
-  Buffer.from("\n%%EOF\n"),
-]);
-const PNG = Buffer.concat([
-  Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-  Buffer.alloc(64, 1),
-]);
-
-interface UploadForm {
-  url: string;
-  fields: Record<string, string>;
-}
-
-/** Sends a file to storage the way a browser form would. */
-async function sendToStorage(
-  upload: UploadForm,
-  body: Buffer,
-  contentType: string,
-  fieldOverrides: Record<string, string> = {},
-): Promise<number> {
-  const form = new FormData();
-  for (const [k, v] of Object.entries({
-    ...upload.fields,
-    ...fieldOverrides,
-  })) {
-    form.append(k, v);
-  }
-  form.append("file", new Blob([body], { type: contentType }), "upload.bin");
-  const res = await fetch(upload.url, { method: "POST", body: form });
-  await res.arrayBuffer();
-  return res.status;
-}
+import { PDF, PNG, sendToStorage } from "../helpers/storage.js";
 
 describe("Files API (Phase 8)", () => {
   let app: FastifyInstance;
@@ -495,7 +458,7 @@ describe("Files API (Phase 8)", () => {
         delete: async () => {
           throw new Error("storage down");
         },
-      } as ObjectStorage;
+      } as unknown as ObjectStorage;
       const owner = await data.createPatient();
       const row = await prisma.fileUpload.create({
         data: {

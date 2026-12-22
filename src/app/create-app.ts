@@ -13,7 +13,7 @@ import { correlationIdMiddleware } from "../shared/middleware/correlation-id.mid
 import {
   serializerCompiler,
   validatorCompiler,
-  jsonSchemaTransform,
+  createJsonSchemaTransform,
   createJsonSchemaTransformObject,
 } from "fastify-type-provider-zod";
 import { errorHandler, notFoundHandler } from "./error-handler.js";
@@ -22,7 +22,11 @@ import {
   httpRequestDurationHistogram,
   routeLabel,
 } from "../infrastructure/observability/metrics.js";
-import { apiComponentSchemas } from "./api-components.js";
+import {
+  apiSchemaRegistry,
+  pruneUnusedComponents,
+  zodToJsonConfig,
+} from "./api-components.js";
 import { idempotencyOnSend } from "../shared/middleware/idempotency.middleware.js";
 
 /** One registered route, recorded for introspection (tests, docs tooling). */
@@ -144,10 +148,17 @@ export async function createApp(): Promise<FastifyInstance> {
   // The document is always built (scripts/generate-openapi.ts reads it);
   // only serving it is configurable. Shared DTOs become named components.
   await app.register(swagger, {
-    transform: jsonSchemaTransform,
-    transformObject: createJsonSchemaTransformObject({
-      schemas: apiComponentSchemas,
+    transform: createJsonSchemaTransform({
+      schemaRegistry: apiSchemaRegistry,
+      zodToJsonConfig,
     }),
+    transformObject: (input) =>
+      pruneUnusedComponents(
+        createJsonSchemaTransformObject({
+          schemaRegistry: apiSchemaRegistry,
+          zodToJsonConfig,
+        })(input),
+      ),
     openapi: {
       info: {
         title: "Amrutam Telemedicine Backend API",

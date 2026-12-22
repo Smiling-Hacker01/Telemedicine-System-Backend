@@ -8,6 +8,7 @@
  */
 import { z } from "zod";
 import { EMAIL_TEMPLATE_NAMES } from "../../templates/email/index.js";
+import { notificationEventSchema } from "../../shared/notifications/events.js";
 
 export const JOB_PAYLOADS = {
   "email.send": z
@@ -20,7 +21,7 @@ export const JOB_PAYLOADS = {
         ],
       ),
       /** Checked against the template's own schema when rendered. */
-      vars: z.record(z.unknown()),
+      vars: z.record(z.string(), z.unknown()),
     })
     .strict(),
   "sms.send": z
@@ -31,6 +32,20 @@ export const JOB_PAYLOADS = {
     .strict(),
   "bookings.maintenance": z.object({}).strict(),
   "files.cleanup": z.object({}).strict(),
+  "auth.tokens.cleanup": z.object({}).strict(),
+  "availability.generate": z.object({}).strict(),
+  /** Sends a recorded refund to the payment provider (Phase 12). */
+  "payments.refund": z.object({ refundId: z.string().uuid() }).strict(),
+  /** Makes the invoice of a successful payment. */
+  "payments.invoice": z.object({ paymentId: z.string().uuid() }).strict(),
+  /** Finishes refunds and invoices whose own job was lost. */
+  "payments.sweep": z.object({}).strict(),
+  /** Writes an in-app notification and sends its email or SMS (Phase 13). */
+  "notifications.dispatch": notificationEventSchema,
+  /** Plans reminders whose job was lost and deletes old notifications. */
+  "notifications.sweep": z.object({}).strict(),
+  /** Ends the call of a consultation that is over (Phase 11). */
+  "video.room.close": z.object({ consultationId: z.string().uuid() }).strict(),
 } as const;
 
 export type JobName = keyof typeof JOB_PAYLOADS;
@@ -54,6 +69,14 @@ export const RETRY_BASE_DELAY_MS = 5000;
 
 /** Recurring jobs the worker keeps scheduled. */
 export const FILES_CLEANUP_INTERVAL_SEC = 300;
+/** Deletes emailed tokens (verification, reset) a day after they lapse. */
+export const TOKENS_CLEANUP_INTERVAL_SEC = 3600;
+/** Picks up refunds and invoices whose job was lost. */
+export const PAYMENTS_SWEEP_INTERVAL_SEC = 300;
+/** Re-plans lost reminders and receipts; deletes notifications past retention. */
+export const NOTIFICATIONS_SWEEP_INTERVAL_SEC = 600;
+/** Turns schedule templates into slots; 14 days ahead, so a lost run is harmless. */
+export const SLOT_GENERATION_INTERVAL_SEC = 24 * 3600;
 
 /**
  * A job id names a unit of work so it is queued once (for example
