@@ -20,7 +20,7 @@ const EXACT_KEYS = new Set(
     "cookie",
     "set-cookie",
     "x-idempotency-key",
-    "x-amrutam-signature",
+    "x-divish-signature",
     "x-razorpay-signature",
     "mfaRecoveryCodes",
     "recoveryCode",

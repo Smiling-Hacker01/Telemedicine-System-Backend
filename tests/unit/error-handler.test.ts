@@ -169,7 +169,7 @@ describe("buildProblemDocument", () => {
       request,
     );
     expect(doc).toMatchObject({
-      type: "https://api.amrutam.co.in/errors/unique-constraint-violation",
+      type: "https://api.divish.local/errors/unique-constraint-violation",
       title: "ConflictError",
       status: 409,
       instance: "/api/v1/x?y=1",

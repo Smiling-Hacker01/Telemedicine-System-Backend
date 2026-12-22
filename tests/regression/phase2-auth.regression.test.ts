@@ -59,7 +59,7 @@ describe("Phase 2 — authentication & identity", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `esc.${uniqueTag()}@test.amrutam.local`,
+        email: `esc.${uniqueTag()}@test.divish.local`,
         password: TEST_PASSWORD,
         firstName: "E",
         lastName: "S",

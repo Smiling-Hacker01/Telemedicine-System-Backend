@@ -1,4 +1,4 @@
-# Multi-stage production Dockerfile for Amrutam Telemedicine Backend
+# Multi-stage production Dockerfile for Divish Telemedicine Backend
 # Stage 1: Build & Prune
 FROM node:22-alpine AS builder
 
@@ -33,7 +33,7 @@ WORKDIR /app
 
 # Security: Run as non-root user
 RUN addgroup --system --gid 1001 nodejs && \
-    adduser --system --uid 1001 amrutam -G nodejs
+    adduser --system --uid 1001 divish -G nodejs
 
 ENV NODE_ENV=production
 ENV PORT=3000
@@ -47,7 +47,7 @@ COPY --from=builder /app/dist ./dist
 # Fonts for generated PDFs (Noto Sans + Noto Sans Devanagari, OFL).
 COPY assets ./assets
 
-USER amrutam
+USER divish
 
 EXPOSE 3000
 

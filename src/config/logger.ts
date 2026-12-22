@@ -17,7 +17,7 @@ export const logger = pino({
       "req.headers.authorization",
       "req.headers.cookie",
       'req.headers["x-idempotency-key"]',
-      'req.headers["x-amrutam-signature"]',
+      'req.headers["x-divish-signature"]',
     ],
     censor: "[REDACTED]",
   },

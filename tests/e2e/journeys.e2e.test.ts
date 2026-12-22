@@ -88,7 +88,7 @@ describe("E2E journeys", () => {
     const doctorToken = accessTokenFor(doctorUser);
 
     // Register.
-    const j1Email = `j1.${uniqueTag()}@test.amrutam.local`;
+    const j1Email = `j1.${uniqueTag()}@test.divish.local`;
     const reg = await call("POST", "/auth/register", {
       payload: {
         email: j1Email,
@@ -201,7 +201,7 @@ describe("E2E journeys", () => {
     const { doctor } = await data.createDoctor({ fee: 750 });
     const slot = await data.createSlot({ doctorId: doctor.id });
     const register = async (tag: string) => {
-      const email = `j2.${tag}.${uniqueTag()}@test.amrutam.local`;
+      const email = `j2.${tag}.${uniqueTag()}@test.divish.local`;
       const res = await call("POST", "/auth/register", {
         payload: {
           email,
@@ -302,7 +302,7 @@ describe("E2E journeys", () => {
     const { doctor } = await data.createDoctor();
     const slot = await data.createSlot({ doctorId: doctor.id });
     const register = async (tag: string) => {
-      const email = `j3.${tag}.${uniqueTag()}@test.amrutam.local`;
+      const email = `j3.${tag}.${uniqueTag()}@test.divish.local`;
       const res = await call("POST", "/auth/register", {
         payload: {
           email,
@@ -365,7 +365,7 @@ describe("E2E journeys", () => {
     expect(rebooked.statusCode).toBe(201);
   });
   it("J4 doctor onboarding: register → verify email → profile → submit credentials → admin approves → badge → visible in search", async () => {
-    const email = `j4.${uniqueTag()}@test.amrutam.local`;
+    const email = `j4.${uniqueTag()}@test.divish.local`;
     const specialty = `J4Spec${uniqueTag()}`;
     const reg = await call("POST", "/auth/register", {
       payload: {
@@ -469,7 +469,7 @@ describe("E2E journeys", () => {
   });
 
   it("J5 MFA lifecycle: enable → logout → ticket rejected as Bearer → TOTP login → recovery login → code reuse rejected → refresh rotation → reuse detection", async () => {
-    const email = `j5.${uniqueTag()}@test.amrutam.local`;
+    const email = `j5.${uniqueTag()}@test.divish.local`;
     const password = "J5-Journey-Pass1";
 
     // Register and enable MFA.
@@ -661,7 +661,7 @@ describe("E2E journeys", () => {
     // 1. Registering as an admin is refused.
     const asAdmin = await call("POST", "/auth/register", {
       payload: {
-        email: `j6.admin.${uniqueTag()}@test.amrutam.local`,
+        email: `j6.admin.${uniqueTag()}@test.divish.local`,
         password: "J6-Journey-Pass1",
         firstName: "Mal",
         lastName: "Lory",
@@ -683,7 +683,7 @@ describe("E2E journeys", () => {
 
     // Victim and attacker, both real patients.
     const register = async (tag: string) => {
-      const email = `j6.${tag}.${uniqueTag()}@test.amrutam.local`;
+      const email = `j6.${tag}.${uniqueTag()}@test.divish.local`;
       const res = await call("POST", "/auth/register", {
         payload: {
           email,
@@ -775,7 +775,7 @@ describe("E2E journeys", () => {
     const tenMinutesAgo = Math.floor(Date.now() / 1000) - 600;
     const stale = await deliver({
       ...captured.headers,
-      "x-amrutam-signature": webhookSignature(captured.payload, {
+      "x-divish-signature": webhookSignature(captured.payload, {
         timestamp: tenMinutesAgo,
       }),
     });

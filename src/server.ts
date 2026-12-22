@@ -22,7 +22,7 @@ async function bootstrap() {
     });
 
     logger.info(
-      `Amrutam Telemedicine Backend running at http://${env.HOST}:${env.PORT}`,
+      `Divish Telemedicine Backend running at http://${env.HOST}:${env.PORT}`,
     );
     logger.info(
       `OpenAPI Documentation available at http://${env.HOST}:${env.PORT}/docs`,
@@ -64,7 +64,10 @@ async function bootstrap() {
     process.on("SIGTERM", () => shutdown("SIGTERM"));
     process.on("SIGINT", () => shutdown("SIGINT"));
   } catch (err) {
-    logger.fatal({ error: err }, "Failed to start Amrutam backend server");
+    logger.fatal(
+      { error: err },
+      "Failed to start Divish Telemedicine backend server",
+    );
     process.exit(1);
   }
 }

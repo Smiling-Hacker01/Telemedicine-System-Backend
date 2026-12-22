@@ -25,7 +25,7 @@ function calculatePercentile(latencies: number[], percentile: number): number {
 
 async function runBenchmark() {
   console.log('================================================================');
-  console.log('   AMRUTAM TELEMEDICINE BACKEND — HIGH LOAD BENCHMARK (100k Scale)  ');
+  console.log('   DIVISH TELEMEDICINE BACKEND — HIGH LOAD BENCHMARK (100k Scale)  ');
   console.log('================================================================\n');
 
   const app = await createApp();
@@ -35,7 +35,7 @@ async function runBenchmark() {
   console.log('1. Setting up benchmark test fixture in PostgreSQL & Redis...');
   const docUser = await prisma.user.create({
     data: {
-      email: `bench.doc.${Date.now()}@amrutam.co.in`,
+      email: `bench.doc.${Date.now()}@divish.local`,
       passwordHash: 'dummy',
       role: UserRole.DOCTOR,
       doctor: {
@@ -54,7 +54,7 @@ async function runBenchmark() {
   // Create patient
   const patientUser = await prisma.user.create({
     data: {
-      email: `bench.patient.${Date.now()}@amrutam.co.in`,
+      email: `bench.patient.${Date.now()}@divish.local`,
       passwordHash: 'dummy',
       role: UserRole.PATIENT,
     },
@@ -65,7 +65,7 @@ async function runBenchmark() {
     method: 'POST',
     url: '/api/v1/auth/register',
     payload: {
-      email: `bench.authed.${Date.now()}@amrutam.co.in`,
+      email: `bench.authed.${Date.now()}@divish.local`,
       password: 'Password123!',
       firstName: 'Bench',
       lastName: 'Tester',

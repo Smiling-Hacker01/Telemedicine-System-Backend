@@ -721,7 +721,7 @@ describe("Consultation chat (Phase 11)", () => {
       const { c, patient } = await visit();
       const gauge = async () =>
         Number(
-          /amrutam_chat_connections (\d+)/.exec(
+          /divish_chat_connections (\d+)/.exec(
             await prometheusRegistry.metrics(),
           )![1],
         );

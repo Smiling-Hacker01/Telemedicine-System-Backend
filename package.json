@@ -1,7 +1,7 @@
 {
-  "name": "amrutam-telemedicine-backend",
+  "name": "divish-telemedicine-backend",
   "version": "1.0.0",
-  "description": "Production-grade backend for Amrutam Telemedicine System built with Node.js, TypeScript, PostgreSQL, and Redis",
+  "description": "Production-grade backend for Divish Telemedicine System built with Node.js, TypeScript, PostgreSQL, and Redis",
   "main": "dist/server.js",
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
@@ -36,9 +36,9 @@
     "postgresql",
     "redis",
     "production",
-    "amrutam"
+    "divish"
   ],
-  "author": "Amrutam Engineering Team",
+  "author": "Divish Telemedicine Engineering Team",
   "license": "ISC",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1194.0",

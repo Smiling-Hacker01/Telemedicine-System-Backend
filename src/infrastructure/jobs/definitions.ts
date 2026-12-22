@@ -61,7 +61,7 @@ export function isJobName(name: string): name is JobName {
  * failed permanently, stays in the queue's failed set (the dead letters) for
  * `DEAD_LETTER_RETENTION_SEC`, where it can be inspected and retried.
  */
-export const JOB_QUEUE = "amrutam-jobs";
+export const JOB_QUEUE = "divish-jobs";
 export const DEAD_LETTER_RETENTION_SEC = 7 * 24 * 3600;
 export const COMPLETED_RETENTION_SEC = 3600;
 /** First retry after 5 s, then 10 s, 20 s, ... */
