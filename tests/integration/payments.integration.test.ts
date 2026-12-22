@@ -423,6 +423,36 @@ describe("Phase 4 — payments", () => {
       expect(s.payment.status).toBe(PaymentStatus.REFUND_PENDING);
     });
 
+    it("a webhook takes the slot lock before touching the payment (no deadlock with cancel or expiry)", async () => {
+      // A cancellation or the expiry job holds the slot, then locks the
+      // payment FOR UPDATE. The webhook must queue on the slot without first
+      // taking any lock on the payment (its event row's foreign key used to
+      // take KEY SHARE on it, and the two deadlocked).
+      const { consultation, payment, slot } = await booking({
+        paymentStatus: PaymentStatus.PENDING,
+      });
+      let webhook: ReturnType<typeof send> | undefined;
+      let paymentLockMs = -1;
+      await prisma.$transaction(
+        async (tx) => {
+          await tx.$queryRaw`SELECT id FROM availability_slots WHERE id = ${slot.id}::uuid FOR UPDATE`;
+          webhook = send(event("payment.succeeded", consultation.id));
+          // Let the webhook reach its transaction and block on the slot.
+          await new Promise((r) => setTimeout(r, 400));
+          const started = Date.now();
+          await tx.$queryRaw`SELECT id FROM payments WHERE id = ${payment.id}::uuid FOR UPDATE`;
+          paymentLockMs = Date.now() - started;
+        },
+        { timeout: 10_000 },
+      );
+      // Free at once (before: blocked until Postgres broke the deadlock, 1 s).
+      expect(paymentLockMs).toBeGreaterThanOrEqual(0);
+      expect(paymentLockMs).toBeLessThan(300);
+      const res = await webhook!;
+      expect(res.statusCode).toBe(200);
+      expect(res.json().status).toBe("PAYMENT_SUCCESS");
+    });
+
     it("a payment that lands after the hold expired but before the job ran still wins", async () => {
       const { consultation, slot } = await booking({
         paymentDueAt: minutesFromNow(-1),
@@ -464,9 +494,10 @@ describe("Phase 4 — payments", () => {
       expect(ok.json().status).toBe("REFUND_PROCESSED");
       const s = await state(pending.consultation.id);
       expect(s.payment.status).toBe(PaymentStatus.REFUNDED);
-      expect(s.payment.metadata).toMatchObject({
-        refundTransactionId: refundId,
-      });
+      expect(s.payment.refundedAmount.equals(s.payment.amount)).toBe(true);
+      expect(
+        await prisma.refund.findMany({ where: { paymentId: s.payment.id } }),
+      ).toMatchObject([{ providerRefundId: refundId, status: "PROCESSED" }]);
       expect(
         (await send(event("refund.processed", pending.consultation.id))).json()
           .status,

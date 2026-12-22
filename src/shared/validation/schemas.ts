@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { env } from "../../config/environment.js";
+import { isValidTimeZone } from "../utils/timezone.js";
 
 /**
  * Shared Zod building blocks used by every route schema. Keeping them in one
@@ -118,3 +120,23 @@ export const pagination = (maxLimit = 50, defaultLimit = 20) => ({
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   limit: z.coerce.number().int().min(1).max(maxLimit).default(defaultLimit),
 });
+
+/**
+ * An IANA time zone (`Asia/Kolkata`, `America/New_York`, `UTC`), defaulting
+ * to DEFAULT_TIMEZONE. Local dates and hours are interpreted in it.
+ */
+export const timeZone = (label = "timezone") =>
+  z
+    .string()
+    .max(64)
+    .default(env.DEFAULT_TIMEZONE)
+    .refine(isValidTimeZone, `${label} must be an IANA time zone`);
+
+/** Either a calendar date (`YYYY-MM-DD`) or an ISO-8601 date-time with offset. */
+export const isoDateOrDateTime = (label = "date") =>
+  z.union([isoDate(label), isoDateTime(label)], {
+    error: `${label} must be YYYY-MM-DD or an ISO-8601 date-time`,
+  });
+
+/** True when the value is a date without a time part. */
+export const isDateOnly = (value: string) => /^\d{4}-\d{2}-\d{2}$/.test(value);

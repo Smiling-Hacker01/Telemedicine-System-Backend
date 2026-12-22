@@ -25,7 +25,6 @@ import {
 import {
   expireUnpaidBookings,
   runBookingMaintenance,
-  startBookingMaintenance,
 } from "../../src/modules/bookings/booking-maintenance.js";
 import { consultationLifecycle } from "../../src/modules/consultations/consultation-lifecycle.service.js";
 import {
@@ -565,14 +564,6 @@ describe("Phase 3 — booking integrity", () => {
         ).status,
       ).toBe(ConsultationStatus.CANCELLED);
     });
-
-    it("the scheduler is a no-op at interval 0 and stops cleanly", async () => {
-      const stopNoop = startBookingMaintenance(0);
-      await stopNoop();
-      const stop = startBookingMaintenance(1);
-      await new Promise((r) => setTimeout(r, 1200));
-      await stop();
-    });
   });
 
   describe("status endpoint", () => {
@@ -871,7 +862,7 @@ describe("Phase 3 — booking integrity", () => {
             method: "GET",
             url: `/api/v1/availability/?doctorId=${doctorId}`,
           })
-        ).json().data.slots as Array<{ id: string }>;
+        ).json().data as Array<{ id: string }>;
       expect((await list(verified.doctor.id)).map((s) => s.id)).toContain(
         verified.slot.id,
       );

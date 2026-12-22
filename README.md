@@ -106,10 +106,19 @@ cd health-system
 npm install
 ```
 
-### Step 2: Start PostgreSQL & Redis Services
-Isolated containers run on non-conflicting dedicated host ports (`5434` for PostgreSQL, `6380` for Redis):
+### Step 2: Start PostgreSQL, Redis, Mailpit, Object Storage and LiveKit
+Isolated containers run on non-conflicting dedicated host ports:
+
+| Service | Container | Host port(s) | Used for |
+| :--- | :--- | :--- | :--- |
+| PostgreSQL 16 | `amrutam_postgres` | `5434` | data |
+| Redis 7 | `amrutam_redis` | `6380` | cache, rate limits, job queue (BullMQ), dev SMS outbox |
+| Mailpit | `amrutam_mailpit` | `1026` (SMTP), `8026` (web UI) | every email sent in development lands here: http://localhost:8026 |
+| SeaweedFS (S3 API) | `amrutam_s3` | `9002` | file uploads; credentials in `docker/seaweedfs/s3.json` (development only) |
+| LiveKit | `amrutam_livekit` | `7880` (API, signalling), `7881`, `7882/udp` (media) | video and audio calls; its webhooks expect the API on port 3000 |
+
 ```bash
-docker compose up -d postgres redis
+docker compose up -d postgres redis mailpit s3 livekit
 ```
 Verify container health:
 ```bash
@@ -126,19 +135,21 @@ cp .env.example .env
 # Apply database migrations
 npm run db:migrate:deploy
 
-# Seed verified doctors, patients, and availability slots
+# Seed verified doctors, patients, and availability slots (safe to re-run: nothing is duplicated)
 npm run db:seed
 ```
 
-### Step 5: Start the Development Server
+### Step 5: Start the Development Server and the Job Worker
 ```bash
-npm run dev
+npm run dev          # API
+npm run dev:worker   # background jobs: email, SMS, booking expiry, slot generation, upload cleanup
 ```
+The API only enqueues work; the worker (`src/worker.ts`, `node dist/worker.js` in production, the `worker` service in `docker-compose.yml`) runs it. Unpaid bookings expire only while a worker is running. Outside production both processes create the storage bucket if it is missing.
 
 The application will start with the following endpoints:
 - **API Base URL**: `http://localhost:3000/api/v1`
-- **Interactive Swagger UI**: `http://localhost:3000/docs`
-- **OpenAPI 3.1 JSON Specification**: `http://localhost:3000/docs/json`
+- **Interactive Swagger UI**: `http://localhost:3000/docs` (off in production unless `ENABLE_API_DOCS=true`)
+- **OpenAPI 3.0 JSON Specification**: `http://localhost:3000/docs/json`, also committed as [docs/api/openapi.json](docs/api/openapi.json). Regenerate it with `npm run openapi:generate`; CI fails (`npm run openapi:check`) when it is out of date.
 - **Prometheus Metrics**: `http://localhost:3000/metrics`
 - **Liveness Probe**: `http://localhost:3000/healthz`
 - **Readiness Probe**: `http://localhost:3000/readyz`
@@ -152,20 +163,45 @@ The application will start with the following endpoints:
 | `NODE_ENV` | Application environment | `development` / `production` / `test` |
 | `PORT` | HTTP server port | `3000` |
 | `DATABASE_URL` | PostgreSQL connection string | `postgresql://amrutam_user:amrutam_secure_pass@localhost:5434/amrutam_telemedicine?schema=public` |
+| `DATABASE_POOL_MAX` | Prisma connection pool size, set as `connection_limit` on `DATABASE_URL` (don't put it in the URL yourself) | `50` (1–500) |
 | `REDIS_URL` | Redis connection URL | `redis://localhost:6380` |
+| `REDIS_KEY_PREFIX` | Prefix for every Redis key (ioredis `keyPrefix`) | `amrutam:` |
+| `CACHE_DEFAULT_TTL_SEC` | Search-result cache TTL (at most 60 s for availability-day searches) | `300` |
+| `DEFAULT_TIMEZONE` | IANA zone for local dates and hours when a request names none (`tz`, bulk `timezone`) | `Asia/Kolkata` |
 | `JWT_ACCESS_SECRET` | 256-bit secret for signing access tokens | Min 32 characters |
 | `JWT_MFA_SECRET` | Secret for signing 5-minute MFA challenge tickets; must differ from `JWT_ACCESS_SECRET` | Min 32 characters |
 | `JWT_ACCESS_EXPIRY` / `JWT_REFRESH_EXPIRY` | Access token and refresh token lifetimes (refresh tokens are opaque and stored hashed) | `15m` / `7d` |
 | `AUTH_RATE_LIMIT_MAX_PER_MINUTE` | Per-IP (and per-email for login) limit on credential endpoints | `10` |
 | `AUTH_STATE_CACHE_TTL_SEC` | How long a user's active/role/token-version state is cached (0 disables) | `30` |
 | `PAYMENT_HOLD_MINUTES` | How long an unpaid booking holds its slot before it expires | `15` |
-| `BOOKING_MAINTENANCE_INTERVAL_SEC` | How often the in-process job expires unpaid bookings and purges old idempotency records (0 disables) | `60` |
+| `BOOKING_MAINTENANCE_INTERVAL_SEC` | How often the worker expires unpaid bookings and purges old idempotency records (0 disables) | `60` |
 | `DATA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key (64 hex characters) | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
 | `PRESCRIPTION_SIGNING_KEY` | HMAC-SHA256 key for prescription signatures (v2). Start-up fails if it, or any other secret, equals another secret | Min 32 characters |
 | `MFA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key for TOTP secrets | `fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210` (must differ from `DATA_ENCRYPTION_KEY`) |
 | `PAYMENT_WEBHOOK_SECRET` | HMAC secret for payment webhooks (`x-amrutam-signature: t=<unix>,v1=<hex>` over `t.` + raw body) | Min 32 characters |
 | `PAYMENT_WEBHOOK_TOLERANCE_SEC` | Maximum age (either direction) of a webhook timestamp | `300` |
-| `PAYMENT_PROVIDER` | Payment adapter; only `mock` exists until the real gateway lands. With `mock` outside production, a sandbox endpoint can complete payments | `mock` |
+| `METRICS_TOKEN` | Bearer token Prometheus sends to `/metrics` (min 32 chars, distinct from other secrets). Unset: open in development, disabled in production | none |
+| `ENABLE_API_DOCS` | Serve Swagger UI and `/docs/json` | `true` outside production, `false` in production |
+| `JOB_CONCURRENCY` / `JOB_MAX_ATTEMPTS` | Jobs one worker runs at once / attempts before a job is dead-lettered (retries back off 5 s, 10 s, 20 s, ...) | `5` / `5` |
+| `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASSWORD` | Outgoing mail server (auth only when user and password are both set) | `localhost` / `1025` (`1026` for the compose Mailpit) / `false` |
+| `MAIL_FROM` | Sender of every email | `Amrutam <no-reply@amrutam.local>` |
+| `APP_PUBLIC_URL` | Web app that links in emails open; must be https in production | `http://localhost:3000` |
+| `EMAIL_VERIFICATION_TTL_HOURS` / `PASSWORD_RESET_TTL_MIN` | Lifetime of the emailed links | `24` / `30` |
+| `SMS_PROVIDER` / `SMS_RATE_LIMIT_PER_HOUR` | SMS adapter (`dev` writes to the Redis list `sms:outbox`) / messages per number per hour | `dev` / `5` |
+| `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` | S3 API endpoint (omit for AWS) / endpoint clients reach, used to sign upload and download URLs when it differs (e.g. inside Docker) | `http://localhost:9002` / none |
+| `S3_REGION` / `S3_BUCKET` / `S3_FORCE_PATH_STYLE` | Bucket location and addressing (path style for SeaweedFS/MinIO) | `ap-south-1` / `amrutam-files` / `false` |
+| `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Storage credentials (required) | none |
+| `FILE_UPLOAD_URL_TTL_SEC` / `FILE_DOWNLOAD_URL_TTL_SEC` | Lifetime of a presigned upload form / download link | `300` / `300` |
+| `FILE_PENDING_TTL_MIN` | How long an upload may stay unfinished before cleanup deletes it | `60` |
+| `LIVEKIT_URL` / `LIVEKIT_PUBLIC_URL` | LiveKit server as the API reaches it (http) / as browsers reach it (ws; must be wss in production) (required) | none |
+| `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Sign room tokens and check LiveKit's webhooks (required; secret ≥ 32 characters) | none |
+| `SENTRY_DSN` / `SENTRY_ENVIRONMENT` | Error reporting (off unless the DSN is set; 5xx and dead-lettered jobs only, scrubbed of PII/PHI) | none / `NODE_ENV` |
+| `PAYMENT_PROVIDER` | `mock` or `razorpay`. With `mock` outside production, a sandbox endpoint can complete payments | `mock` |
+| `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` | Razorpay keys and webhook secret (required with `razorpay`); the webhook URL is `/api/v1/payments/webhook` | none |
+| `API_PUBLIC_URL` | This API as phones reach it, for the QR code on prescriptions (https in production) | `http://localhost:3000` |
+| `PLATFORM_FEE_PERCENT` | The platform's share of each consultation | `20` |
+| `INVOICE_SELLER_NAME` / `INVOICE_SELLER_ADDRESS` / `INVOICE_GSTIN` / `INVOICE_SAC_CODE` / `INVOICE_GST_PERCENT` | What invoices show; a GST rate above 0 needs a GSTIN | `Amrutam` / none / none / `999312` / `0` |
+| `NOTIFICATION_RETENTION_DAYS` | In-app notifications are deleted after this many days (30-3650) | `180` |
 
 ---
 
@@ -175,13 +211,18 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 
 1. `users`: Credentials, user role (`PATIENT`, `DOCTOR`, `ADMIN`), account lockout counters, MFA flags.
 2. `profiles`: Demographics, contact information, blood group.
-3. `doctors`: Medical licenses, verified status, specialties array, consultation fees, ratings.
+3. `doctors`: Medical licenses, verified status, specialties array, consultation fees, rating (the average of visible reviews, `NULL` until the first) and review count.
 4. `availability_slots`: Slot start and end timestamps, status (`AVAILABLE`, `HELD`, `BOOKED`, `CANCELLED`).
 5. `consultations`: Booking reference (`AMR-YYYYMMDD-XXXXXXXX`), status lifecycle, payment deadline (`paymentDueAt`), video meeting room URL, encrypted patient `notes` and doctor `clinicalNotes`. A slot keeps its full booking history; the unique `activeSlotId` allows at most one active booking per slot.
-6. `prescriptions`: Encrypted diagnosis, medications and advice; HMAC signature with its `signatureVersion` (v2); immutability flag.
+6. `prescriptions`: Encrypted diagnosis, medications and advice; HMAC signature with its `signatureVersion` (v2); one row per version (`supersedesId`), with the doctor's name and licence number at the time.
 7. `payments`: Transaction IDs, amounts, settlement status (`INITIATED`, `PENDING`, `SUCCESS`, `FAILED`, `REFUND_PENDING`, `REFUNDED`).
 8. `audit_logs`: Regulatory audit trail capturing actor, action, resource, outcome, and correlation ID.
 9. `idempotency_records`: Per-user `Idempotency-Key` reservations and stored responses (24-hour retention).
+  `consultation_messages`, `consultation_attachments`, `consultation_intakes` and `consultation_call_events` (Phase 11; messages and intake answers are encrypted).
+  `schedule_templates` (doctors' weekly hours) and `specialties` (the search catalogue) (Phase 10).
+  `user_tokens` (hashed emailed tokens), `password_history` and `doctor_verification_requests` (Phase 9).
+  `refunds`, `disputes`, `invoices` (with `invoice_counters`), `doctor_ledger_entries`, `payouts` and `medicines` (Phase 12).
+  `reviews`, `notifications` and `notification_preferences` (Phase 13).
   `payment_webhook_events`: every verified provider event by `eventId`, so a redelivered event is applied at most once.
 
 **Upgrading data written before Phase 5:** after `npm run db:migrate:deploy`, run `npx tsx scripts/migrations/encrypt-consultation-notes.ts` once to encrypt existing consultation notes. It is idempotent and safe to re-run; exit code 2 means some rows changed during the run (run it again). Prescriptions issued before Phase 5 keep their old signature and read as `signatureValid: false`.
@@ -199,15 +240,17 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 
 | Module Route | Key Operations | Security & Guarantees |
 | :--- | :--- | :--- |
-| `/api/v1/auth` | Register (patient or doctor), login, refresh (rotating), logout, logout-all, MFA setup → verify (returns recovery codes), MFA login, recovery login, MFA disable. | Lockout after 5 failed attempts (password or MFA); RFC 6238 TOTP; 10 single-use hashed recovery codes; single-use MFA tickets; refresh-token reuse detection; admins must use MFA. |
-| `/api/v1/doctors` | Profile creation, update (audited with the changed fields), public lookup (verified doctors only), admin verification (`PATCH /:id/verify`). | RBAC (`DOCTOR`, `ADMIN`); the public view carries no contact or personal fields. |
-| `/api/v1/availability` | Single slot creation, bulk slot generator (re-opens cancelled slots), slot cancellation; the public list shows verified doctors only. | Per-doctor advisory lock makes the overlap check and insert atomic; a booked or held slot cannot be withdrawn. |
-| `/api/v1/bookings` | Booking (verified doctors only), patient and doctor booking history, cancellation and rebooking; unpaid bookings expire after `PAYMENT_HOLD_MINUTES`. | **Slot row lock (`SELECT ... FOR UPDATE`) plus a unique active-booking index**; retries on serialization errors; per-user `Idempotency-Key` reserved before the request runs and replayed after. |
-| `/api/v1/consultations`| Lifecycle transitions (`SCHEDULED` -> `IN_PROGRESS` -> `COMPLETED`, `NO_SHOW`, `CANCELLED` with a reason); clinical notes (`PATCH /:id/notes`, assigned doctor, `IN_PROGRESS` or within 24 h of completion). | Every read audited (`CONSULTATION_VIEWED`, refusals too); notes encrypted at rest; One state machine; only the payment (or an audited admin override) confirms a booking; concurrent changes get `409`. |
-| `/api/v1/prescriptions`| Prescription issuance, consultation prescription retrieval (with `signatureValid`). | **AES-256-GCM encrypted PHI**; HMAC signature v2 under a dedicated key, verified on every read; tampered data is `409 PRESCRIPTION_INTEGRITY_FAILURE`; reads audited; BOLA access control. |
-| `/api/v1/payments` | Payment initiation (patient), status polling (`/consultation/:consultationId`), webhook (`/payments/webhook`), non-production sandbox (`/sandbox/:paymentId/complete`). | **HMAC-SHA256 over the raw body with a timestamp (replay window)**; event dedup by `eventId`; payment state machine; exact amount and currency check; a late payment on a cancelled booking becomes a refund. |
-| `/api/v1/search` | Search verified doctors by specialty, rating, fee range, and available date. | Redis caching with 60s TTL; bounded query pagination. |
-| `/api/v1/admin` | Platform KPI analytics, paginated compliance audit log queries, any doctor by id (`/doctors/:id`). | Strict `ADMIN` role requirement; zero plaintext PHI in audit logs. |
+| `/api/v1/auth` | Register (patient or doctor), login, refresh (rotating), logout, logout-all, MFA setup → verify (returns recovery codes), MFA login, recovery login, MFA disable; email verification and resend; forgot, reset and change password. | Lockout after 5 failed attempts (password or MFA); RFC 6238 TOTP; 10 single-use hashed recovery codes; single-use MFA tickets; refresh-token reuse detection; admins must use MFA; emailed tokens are hashed and single-use; the last 5 passwords can't be reused. |
+| `/api/v1/doctors` | Profile creation, update (audited with the changed fields), public lookup (verified doctors only), verification requests (`/me/verification-requests`: draft → submit), the doctor's own history with a patient (`/me/patients/:patientId/history`). | RBAC (`DOCTOR`, `ADMIN`); the public view carries no contact or personal fields. |
+| `/api/v1/patients` | The patient's own profile (`GET`/`PATCH /me/profile`). | `PATIENT` only; every change audited by field name. |
+| `/api/v1/availability` | Weekly schedule templates (`/templates`), turned into slots two weeks ahead by the worker; single slot creation, bulk slot generator in the doctor's `timezone` (re-opens cancelled slots), slot cancellation; the public list needs `doctorId` or a date range (≤ 31 days unscoped), is paginated (max 500) and shows verified doctors only. | Per-doctor advisory lock makes the overlap check and insert atomic; a booked or held slot cannot be withdrawn; template changes never touch booked slots or a doctor's days off. |
+| `/api/v1/bookings` | Booking (verified doctors only, patients with a verified email), patient and doctor booking history, lookup by reference (`/by-reference/:reference`), rescheduling (same doctor, at least 2 h before, at most twice, the payment stays), cancellation and rebooking; unpaid bookings expire after `PAYMENT_HOLD_MINUTES`. | **Slot row lock (`SELECT ... FOR UPDATE`) plus a unique active-booking index**; retries on serialization errors; per-user `Idempotency-Key` reserved before the request runs and replayed after. |
+| `/api/v1/consultations`| Lifecycle transitions (`SCHEDULED` -> `IN_PROGRESS` -> `COMPLETED`, `NO_SHOW`, `CANCELLED` with a reason); clinical notes (`PATCH /:id/notes`, assigned doctor, `IN_PROGRESS` or within 24 h of completion); video and audio calls (`/:id/room-token`), live chat (`/:id/chat-ticket`, then `/ws/consultations/:id`) with history (`/:id/messages`), shared files (`/:id/attachments`), pre-visit form (`/:id/intake`). | Every read audited (`CONSULTATION_VIEWED`, refusals too); notes, messages and intake encrypted at rest; calls, chat, files and intake are for the two parties only; one state machine; only the payment (or an audited admin override) confirms a booking; concurrent changes get `409`. |
+| `/api/v1/prescriptions`| Prescription issuance, amendments (`/:id/amendments`, issuing doctor, 7 days), the latest version with its history, the patient's list (`/my`), the printed PDF (`/:id/pdf`) with a QR code to the public check (`/verify/:id/:digest`). Medicine search at `/api/v1/medicines`. | **AES-256-GCM encrypted PHI**; HMAC signature v2 under a dedicated key, verified on every read; tampered data is `409 PRESCRIPTION_INTEGRITY_FAILURE`; reads audited; BOLA access control. |
+| `/api/v1/payments` | Payment initiation (patient), status polling (`/consultation/:consultationId`), webhook (`/payments/webhook`), non-production sandbox (`/sandbox/:paymentId/complete`), the patient's history (`/my`) and invoice (`/consultation/:consultationId/invoice`). Doctors: `/doctors/me/earnings` and `/me/payouts`. Admins: `/admin/payments` (refunds), `/admin/disputes`, `/admin/payouts`. | **HMAC-SHA256 over the raw body with a timestamp (replay window)**; event dedup by `eventId`; payment state machine; exact amount and currency check; a late payment on a cancelled booking becomes a refund. |
+| `/api/v1/search` | Search verified doctors by specialty (case-insensitive), rating, fee range, and available date (a day in `tz`, from now on); each result shows the doctor's `nextAvailableSlot`. The specialties catalogue is at `/api/v1/specialties`. | Versioned Redis cache, invalidated by every doctor and slot change; works without Redis; stable paging. |
+| `/api/v1/reviews`, `/api/v1/notifications` | Reviews: write one for a completed consultation (`POST /consultations/:id/review`), change it for 7 days (`PATCH /reviews/:id`), your own (`/reviews/mine`), a doctor's (`GET /doctors/:id/reviews`, public). Notifications: the inbox (`/notifications`, `unread-count`, `:id/read`, `read-all`) and `preferences`. Doctors: earnings over time (`/doctors/me/earnings/timeseries`). | One review per consultation; the rating is recounted under a per-doctor lock; the public sees a first name and an initial only. Each notification is sent once, whatever retries; reminders for cancelled or moved bookings are dropped. |
+| `/api/v1/admin` | Platform KPI analytics and a time series (`/analytics/timeseries`), audit logs (filters: action, resource, actor, outcome, `from`/`to`) and their CSV export (`/audit-logs/export`, streamed), review moderation (`/reviews`, hide, unhide), doctor list (`/doctors?verified=&q=`), verification queue (`/verification-requests`: approve, reject; `/doctors/:id/revoke-verification`), user management (`/users`: search, deactivate, activate, unlock, reset MFA), any doctor by id (`/doctors/:id`), all bookings (`/bookings?status=&doctorId=&patientId=&from=&to=`). | Strict `ADMIN` role and an MFA-verified session; no notes in booking lists; zero plaintext PHI in audit logs. |
 
 ---
 
@@ -293,7 +336,7 @@ TARGET SLA VERIFICATION:
 
 - **Liveness Probe**: `GET /healthz` (200 OK when HTTP server is responsive).
 - **Readiness Probe**: `GET /readyz` (Verifies PostgreSQL and Redis health; returns 503 if degraded).
-- **Prometheus Metrics**: `GET /metrics` (`amrutam_http_request_duration_seconds`, `amrutam_consultation_bookings_total`, `amrutam_prescriptions_issued_total`).
+- **Prometheus Metrics**: `GET /metrics` with `Authorization: Bearer $METRICS_TOKEN` (`amrutam_http_request_duration_seconds` labelled by route pattern, `amrutam_consultation_bookings_total`, `amrutam_prescriptions_issued_total`, `amrutam_payment_transactions_total`). With no token configured it is open in development and disabled (404) in production.
 
 See [docs/operations.md](docs/operations.md) for Prometheus queries and SRE incident runbooks.
 
@@ -302,7 +345,7 @@ See [docs/operations.md](docs/operations.md) for Prometheus queries and SRE inci
 ## 12. CI/CD Pipeline & GitHub Branch Protection
 
 Automated GitHub Actions workflow (`.github/workflows/ci.yml`) runs on all pull requests and pushes to `main`:
-1. **Strict Typecheck & Format**: Validates TypeScript compilation (`npm run typecheck`) and formatting (`prettier --check`).
+1. **Strict Typecheck & Format**: Validates TypeScript compilation (`npm run typecheck`), lint, formatting (`prettier --check`) and that the committed OpenAPI document matches the routes (`npm run openapi:check`).
 2. **Automated Tests & Coverage**: Spins up isolated PostgreSQL 16 and Redis 7 service containers, executes migrations, and enforces code coverage thresholds.
 3. **Container Build Verification**: Builds multi-stage production Docker image.
 
@@ -319,6 +362,6 @@ All assignment deliverables are fully implemented and documented:
 3. [Operations, Observability & Incident Runbooks](docs/operations.md)
 4. [CI/CD Pipeline & Branch Protection Specification](docs/ci-cd-branch-protection.md)
 5. [5-Minute Video Demonstration Plan & Script](docs/demo-script.md)
-6. [OpenAPI 3.1 JSON Specification](docs/api/openapi.json)
+6. [OpenAPI 3.0 JSON Specification](docs/api/openapi.json) (generated from the route schemas; shared DTOs are named components)
 7. [High-Load Benchmark Script](scripts/load-benchmark.ts)
 8. [Database Seed Script](prisma/seed.ts)

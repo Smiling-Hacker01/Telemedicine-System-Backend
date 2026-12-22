@@ -5,7 +5,15 @@ import { authenticateToken } from "../../shared/middleware/auth.middleware.js";
 import { env } from "../../config/environment.js";
 import { TooManyRequestsError } from "../../shared/errors/app-error.js";
 import {
+  changePasswordSchema,
   disableMfaSchema,
+  forgotPasswordSchema,
+  resetPasswordSchema,
+  verifyEmailSchema,
+  type ChangePasswordInput,
+  type ForgotPasswordInput,
+  type ResetPasswordInput,
+  type VerifyEmailInput,
   loginUserSchema,
   logoutSchema,
   mfaLoginSchema,
@@ -20,6 +28,9 @@ import {
   type VerifyMfaInput,
 } from "./auth.schemas.js";
 import { authResponses } from "./auth.dto.js";
+
+/** Password-reset emails one address can trigger per hour. */
+export const FORGOT_PASSWORD_MAX_PER_EMAIL = 5;
 
 /** Credential endpoints get a much lower per-IP limit than the global one. */
 const authRateLimit = {
@@ -52,6 +63,29 @@ export async function authRoutes(fastify: FastifyInstance) {
       reply.header("retry-after", String(result.ttlInSeconds));
       throw new TooManyRequestsError(
         "Too many login attempts for this account. Please try again later.",
+      );
+    }
+  };
+
+  /**
+   * Reset emails per target address, so one inbox can't be flooded from many
+   * IPs. The limit applies to every address alike, so it reveals nothing.
+   */
+  const resetEmailLimiter = fastify.createRateLimit({
+    max: FORGOT_PASSWORD_MAX_PER_EMAIL,
+    timeWindow: "1 hour",
+    keyGenerator: (req: FastifyRequest) =>
+      `forgot-email:${(req.body as { email?: string } | undefined)?.email ?? ""}`,
+  });
+  const limitResetByEmail = async (
+    request: FastifyRequest,
+    reply: FastifyReply,
+  ) => {
+    const result = await resetEmailLimiter(request);
+    if (!result.isAllowed && result.isExceeded) {
+      reply.header("retry-after", String(result.ttlInSeconds));
+      throw new TooManyRequestsError(
+        "Too many password reset requests for this address. Please try again later.",
       );
     }
   };
@@ -117,6 +151,67 @@ export async function authRoutes(fastify: FastifyInstance) {
       config: authRateLimit,
     },
     authController.loginWithRecoveryCode,
+  );
+
+  // Identity (Phase 9)
+  app.post<{ Body: VerifyEmailInput }>(
+    "/verify-email",
+    {
+      schema: {
+        tags,
+        body: verifyEmailSchema,
+        response: authResponses.verifyEmail,
+      },
+      config: authRateLimit,
+    },
+    authController.verifyEmail,
+  );
+  app.post<{ Body: ForgotPasswordInput }>(
+    "/forgot-password",
+    {
+      schema: {
+        tags,
+        body: forgotPasswordSchema,
+        response: authResponses.accepted,
+      },
+      config: authRateLimit,
+      preHandler: [limitResetByEmail],
+    },
+    authController.forgotPassword,
+  );
+  app.post<{ Body: ResetPasswordInput }>(
+    "/reset-password",
+    {
+      schema: {
+        tags,
+        body: resetPasswordSchema,
+        response: authResponses.passwordReset,
+      },
+      config: authRateLimit,
+    },
+    authController.resetPassword,
+  );
+  app.post(
+    "/verify-email/resend",
+    {
+      schema: { tags, response: authResponses.resendVerification },
+      config: authRateLimit,
+      preHandler: [authenticateToken],
+    },
+    authController.resendVerification,
+  );
+  app.post<{ Body: ChangePasswordInput }>(
+    "/change-password",
+    {
+      schema: {
+        tags,
+        body: changePasswordSchema,
+        response: authResponses.changePassword,
+      },
+      config: authRateLimit,
+      preHandler: [authenticateToken],
+    },
+    authController.changePassword,
   );
 
   // Authenticated routes. Those an admin needs to enrol in MFA are allowed

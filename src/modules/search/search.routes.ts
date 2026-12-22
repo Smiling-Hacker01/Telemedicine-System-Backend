@@ -3,7 +3,7 @@ import type { ZodTypeProvider } from "fastify-type-provider-zod";
 import { searchController } from "./search.controller.js";
 import { searchDoctorsSchema } from "./search.schemas.js";
 import { paginated } from "../../shared/http/response-schemas.js";
-import { publicDoctorSchema } from "../doctors/doctors.dto.js";
+import { doctorSearchCardSchema } from "./search.dto.js";
 
 export async function searchRoutes(fastify: FastifyInstance) {
   const app = fastify.withTypeProvider<ZodTypeProvider>();
@@ -15,7 +15,7 @@ export async function searchRoutes(fastify: FastifyInstance) {
       schema: {
         tags: ["Search"],
         querystring: searchDoctorsSchema,
-        response: { 200: paginated(publicDoctorSchema) },
+        response: { 200: paginated(doctorSearchCardSchema) },
       },
     },
     searchController.searchDoctors,

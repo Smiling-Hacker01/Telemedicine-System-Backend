@@ -1,3 +1,4 @@
+import { invalidateSearchCache } from "../../src/modules/search/search-cache.js";
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { FastifyInstance } from "fastify";
 import { UserRole, SlotStatus } from "@prisma/client";
@@ -59,13 +60,12 @@ describe("Doctor Search & Admin Analytics Integration", () => {
     });
     doctorId = profileRes.json().data.doctor.id;
 
-    // Verify the doctor via Admin endpoint
-    await app.inject({
-      method: "PATCH",
-      url: `/api/v1/doctors/${doctorId}/verify`,
-      headers: { authorization: `Bearer ${adminToken}` },
-      payload: { isVerified: true },
+    // The verified badge (granted by the Phase 9 review flow, tested elsewhere).
+    await prisma.doctor.update({
+      where: { id: doctorId },
+      data: { isVerified: true },
     });
+    await invalidateSearchCache("test: doctor verified");
 
     // Create an availability slot
     const tomorrow = new Date(Date.now() + 86400000);

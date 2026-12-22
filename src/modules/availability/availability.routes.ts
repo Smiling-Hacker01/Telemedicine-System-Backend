@@ -8,8 +8,16 @@ import {
 } from "../../shared/middleware/auth.middleware.js";
 import { z } from "zod";
 import { idParams } from "../../shared/validation/schemas.js";
-import { success } from "../../shared/http/response-schemas.js";
+import { paginated, success } from "../../shared/http/response-schemas.js";
 import { slotSchema } from "./availability.dto.js";
+import { scheduleTemplatesController } from "./templates.controller.js";
+import { scheduleTemplateSchema, templateSyncSchema } from "./templates.dto.js";
+import {
+  createTemplateSchema,
+  updateTemplateSchema,
+  type CreateTemplateInput,
+  type UpdateTemplateInput,
+} from "./templates.schemas.js";
 import {
   bulkCreateSlotsSchema,
   createSlotSchema,
@@ -22,9 +30,7 @@ const tags = ["Availability"];
 const doctorOnly = [authenticateToken, requireRoles([UserRole.DOCTOR])];
 
 const slotResponse = success(z.object({ slot: slotSchema }));
-const slotListResponse = success(
-  z.object({ slots: z.array(slotSchema), count: z.number().int() }),
-);
+const slotListResponse = paginated(slotSchema);
 const bulkResponse = success(
   z.object({
     created: z.number().int(),
@@ -83,5 +89,58 @@ export async function availabilityRoutes(fastify: FastifyInstance) {
       preHandler: doctorOnly,
     },
     availabilityController.cancelSlot,
+  );
+
+  // Weekly templates (Phase 10): the worker keeps two weeks of slots open.
+  app.get(
+    "/templates",
+    {
+      schema: {
+        tags,
+        response: {
+          200: success(
+            z.object({ templates: z.array(scheduleTemplateSchema) }),
+          ),
+        },
+      },
+      preHandler: doctorOnly,
+    },
+    scheduleTemplatesController.list,
+  );
+  const templateResponse = success(
+    z.object({ template: scheduleTemplateSchema, slots: templateSyncSchema }),
+  );
+  app.post<{ Body: CreateTemplateInput }>(
+    "/templates",
+    {
+      schema: {
+        tags,
+        body: createTemplateSchema,
+        response: { 201: templateResponse },
+      },
+      preHandler: doctorOnly,
+    },
+    scheduleTemplatesController.create,
+  );
+  app.patch<{ Params: { id: string }; Body: UpdateTemplateInput }>(
+    "/templates/:id",
+    {
+      schema: {
+        tags,
+        params: idParams,
+        body: updateTemplateSchema,
+        response: { 200: templateResponse },
+      },
+      preHandler: doctorOnly,
+    },
+    scheduleTemplatesController.update,
+  );
+  app.delete<{ Params: { id: string } }>(
+    "/templates/:id",
+    {
+      schema: { tags, params: idParams, response: { 200: templateResponse } },
+      preHandler: doctorOnly,
+    },
+    scheduleTemplatesController.remove,
   );
 }

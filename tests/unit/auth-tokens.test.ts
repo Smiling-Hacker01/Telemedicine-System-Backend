@@ -50,7 +50,7 @@ describe("access tokens", () => {
     const [h, p, s] = token.split(".");
     const tamperedPayload = Buffer.from(
       JSON.stringify({
-        ...JSON.parse(Buffer.from(p, "base64url").toString()),
+        ...JSON.parse(Buffer.from(p!, "base64url").toString()),
         role: "ADMIN",
       }),
     ).toString("base64url");
