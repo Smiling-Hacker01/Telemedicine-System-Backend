@@ -76,6 +76,9 @@ async function harness(
       cleanupStaleTokens: async () => 0,
       generateSlots: async () => 0,
       closeVideoRoom: async () => 0,
+      submitRefund: async () => 0,
+      issueInvoice: async () => 0,
+      sweepPayments: async () => 0,
       ...deps,
     }),
     onDeadLetter: (d) => deadLetters.push(d),
@@ -309,6 +312,7 @@ describe("job queue on Redis", () => {
       "availability.generate",
       "bookings.maintenance",
       "files.cleanup",
+      "payments.sweep",
     ]);
     expect(
       schedulers.find((s) => s.key === "availability.generate")!.every,
@@ -330,6 +334,7 @@ describe("job queue on Redis", () => {
       "auth.tokens.cleanup",
       "availability.generate",
       "files.cleanup",
+      "payments.sweep",
     ]);
   });
 });
@@ -352,6 +357,9 @@ describe("the process-wide queue", () => {
         cleanupStaleTokens: async () => 0,
         generateSlots: async () => 0,
         closeVideoRoom: async () => 0,
+        submitRefund: async () => 0,
+        issueInvoice: async () => 0,
+        sweepPayments: async () => 0,
       }),
     );
     expect(setJobQueue(inline)).toBeNull();

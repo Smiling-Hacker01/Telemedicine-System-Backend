@@ -499,7 +499,8 @@ describe("Identity (Phase 9)", () => {
         newPassword: "Hist-Pass-0",
       });
       expect(ok.statusCode).toBe(200);
-    });
+      // Twelve bcrypt hashes by design: slow on a loaded machine.
+    }, 45_000);
   });
 
   describe("maintenance", () => {

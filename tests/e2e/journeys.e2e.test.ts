@@ -19,6 +19,9 @@ import {
   webhookSignature,
 } from "../helpers/index.js";
 import { expireUnpaidBookings } from "../../src/modules/bookings/booking-maintenance.js";
+import { invoicesService } from "../../src/modules/payments/invoices.service.js";
+import { refundsService } from "../../src/modules/payments/refunds.service.js";
+import { readQr } from "../helpers/pdf.js";
 import { deleteStoredObjects, uploadPdf } from "../helpers/storage.js";
 import {
   livekit,
@@ -34,13 +37,20 @@ describe("E2E journeys", () => {
   const call = (
     method: "GET" | "POST" | "PATCH",
     url: string,
-    opts: { payload?: unknown; token?: string } = {},
+    opts: {
+      payload?: unknown;
+      token?: string;
+      headers?: Record<string, string>;
+    } = {},
   ) =>
     app.inject({
       method,
       url: `/api/v1${url}`,
       payload: opts.payload as object | undefined,
-      headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {},
+      headers: {
+        ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+        ...opts.headers,
+      },
     });
 
   /** Follows the link in the verification email, as the user would. */
@@ -877,5 +887,114 @@ describe("E2E journeys", () => {
     );
     expect(history.json().data).toMatchObject([{ id, status: "COMPLETED" }]);
     await livekit().deleteRoom(id);
+  });
+
+  it("J9 paper and money: pay → invoice → prescription → amended → checked → earned → part refunded → paid out", async () => {
+    const { user: doctorUser, doctor } = await data.createDoctor({ fee: 600 });
+    const patientUser = await data.createPatient();
+    const patient = accessTokenFor(patientUser);
+    const doc = accessTokenFor(doctorUser);
+    const admin = accessTokenFor(await data.createAdmin(), {
+      mfaVerified: true,
+    });
+    const slot = await data.createSlot({ doctorId: doctor.id });
+    const booked = await call("POST", "/bookings", {
+      token: patient,
+      payload: { slotId: slot.id, consultationType: "VIDEO" },
+    });
+    const { id } = booked.json().data.consultation;
+    const intent = await call("POST", "/payments/initiate", {
+      token: patient,
+      payload: { consultationId: id },
+    });
+    const { paymentId, sandboxCompleteUrl } = intent.json().data;
+    const sandbox = (outcome: string) =>
+      call("POST", sandboxCompleteUrl.replace("/api/v1", ""), {
+        token: patient,
+        payload: { outcome },
+      });
+    expect((await sandbox("success")).json().status).toBe("PAYMENT_SUCCESS");
+
+    // The worker's part, then the receipt is there.
+    await invoicesService.issue(paymentId);
+    const receipt = await call("GET", `/payments/consultation/${id}/invoice`, {
+      token: patient,
+    });
+    const pdf = await fetch(receipt.json().data.invoice.download.url);
+    expect(pdf.status).toBe(200);
+    await pdf.arrayBuffer();
+
+    // The visit: the doctor looks a medicine up and prescribes it.
+    for (const status of ["IN_PROGRESS", "COMPLETED"]) {
+      const res = await call("PATCH", `/consultations/${id}/status`, {
+        token: doc,
+        payload: { status },
+      });
+      expect(res.statusCode).toBe(200);
+    }
+    const found = await call("GET", "/medicines?q=triphla", { token: doc });
+    const medicine = found.json().data.medicines[0].name;
+    expect(medicine).toMatch(/^Triphala/);
+    const content = {
+      diagnosis: "Slow digestion",
+      medications: [
+        { name: medicine, dosage: "5 g", frequency: "Night", durationDays: 7 },
+      ],
+    };
+    const issued = await call("POST", "/prescriptions", {
+      token: doc,
+      payload: { consultationId: id, ...content },
+    });
+    const amended = await call(
+      "POST",
+      `/prescriptions/${issued.json().data.prescription.id}/amendments`,
+      { token: doc, payload: { ...content, reason: "Dose made clearer" } },
+    );
+    expect(amended.statusCode).toBe(201);
+    const mine = await call("GET", "/prescriptions/my", { token: patient });
+    expect(mine.json().data).toMatchObject([{ version: 2 }]);
+
+    // The pharmacist scans the printed page.
+    const paper = await call(
+      "GET",
+      `/prescriptions/${mine.json().data[0].id}/pdf`,
+      { token: patient },
+    );
+    const code = new URL((await readQr(paper.rawPayload))!);
+    const check = await app.inject({ method: "GET", url: code.pathname });
+    expect(check.json().data.verification).toMatchObject({
+      valid: true,
+      inForce: true,
+    });
+
+    // The doctor earned 80%; a part refund takes its share back.
+    const key = `j9-${uniqueTag()}`;
+    data.trackIdempotencyKey(key);
+    const refund = await call("POST", `/admin/payments/${paymentId}/refund`, {
+      token: admin,
+      payload: { amount: 100, reason: "Call started late" },
+      headers: { "idempotency-key": key },
+    });
+    expect(refund.statusCode).toBe(202);
+    await refundsService.submit(refund.json().data.refund.id);
+    expect((await sandbox("refund")).json().status).toBe("REFUND_PROCESSED");
+    const earnings = () =>
+      call("GET", "/doctors/me/earnings/summary", { token: doc }).then(
+        (r) => r.json().data.earnings,
+      );
+    expect(await earnings()).toMatchObject({ pending: "400.00" });
+    const payout = await call("POST", "/admin/payouts", {
+      token: admin,
+      payload: {
+        doctorId: doctor.id,
+        amount: 400,
+        reference: `NEFT-${uniqueTag()}`,
+      },
+    });
+    expect(payout.statusCode).toBe(201);
+    expect(await earnings()).toMatchObject({
+      pending: "0.00",
+      settled: "400.00",
+    });
   });
 });

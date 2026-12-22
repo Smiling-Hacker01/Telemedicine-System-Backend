@@ -14,6 +14,7 @@ import {
   type User,
 } from "@prisma/client";
 import { prisma } from "../../src/config/database.js";
+import { getObjectStorage } from "../../src/infrastructure/storage/object-storage.js";
 import { hashPassword } from "../../src/shared/security/hash.js";
 import { generateMfaSecret } from "../../src/shared/security/totp.js";
 import { generateRecoveryCodes } from "../../src/shared/security/recovery-codes.js";
@@ -173,6 +174,8 @@ export class TestData {
     actualEndTime?: Date;
     /** Defaults to null, i.e. createdAt + PAYMENT_HOLD_MINUTES. */
     paymentDueAt?: Date;
+    /** The provider's id of the payment. */
+    transactionId?: string;
   }): Promise<{ consultation: Consultation; payment: Payment }> {
     const status = opts.status ?? ConsultationStatus.PENDING_PAYMENT;
     const active = status !== ConsultationStatus.CANCELLED;
@@ -197,12 +200,23 @@ export class TestData {
         clinicalNotes: sealNote(opts.clinicalNotes),
       },
     });
+    const paymentStatus = opts.paymentStatus ?? PaymentStatus.INITIATED;
+    const paid =
+      paymentStatus === PaymentStatus.SUCCESS ||
+      paymentStatus === PaymentStatus.REFUND_PENDING ||
+      paymentStatus === PaymentStatus.REFUNDED;
     const payment = await prisma.payment.create({
       data: {
         consultationId: consultation.id,
         amount: opts.doctor.consultationFee,
         currency: "INR",
-        status: opts.paymentStatus ?? PaymentStatus.INITIATED,
+        status: paymentStatus,
+        transactionId: opts.transactionId,
+        paidAt: paid ? new Date() : null,
+        refundedAmount:
+          paymentStatus === PaymentStatus.REFUNDED
+            ? opts.doctor.consultationFee
+            : 0,
         idempotencyKey: `pay_test_${uniqueTag()}`,
       },
     });
@@ -263,6 +277,21 @@ export class TestData {
       await prisma.paymentWebhookEvent.deleteMany({
         where: { payment: { consultation: consultationScope } },
       });
+      const byPayment = { payment: { consultation: consultationScope } };
+      await prisma.doctorLedgerEntry.deleteMany({ where: byPayment });
+      await prisma.payout.deleteMany({
+        where: { doctorId: { in: doctorIds } },
+      });
+      await prisma.refund.deleteMany({ where: byPayment });
+      await prisma.dispute.deleteMany({ where: byPayment });
+      const invoices = await prisma.invoice.findMany({
+        where: { ...byPayment, objectKey: { not: null } },
+        select: { objectKey: true },
+      });
+      await Promise.all(
+        invoices.map((i) => getObjectStorage().delete(i.objectKey!)),
+      );
+      await prisma.invoice.deleteMany({ where: byPayment });
       await prisma.payment.deleteMany({
         where: { consultation: consultationScope },
       });

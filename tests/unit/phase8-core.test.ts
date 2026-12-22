@@ -451,6 +451,9 @@ describe("job handlers", () => {
       cleanupStaleTokens: noop,
       generateSlots: noop,
       closeVideoRoom: noop,
+      submitRefund: noop,
+      issueInvoice: noop,
+      sweepPayments: noop,
     });
   const email = {
     to: "asha@example.com",
@@ -548,6 +551,9 @@ describe("inline job queue", () => {
           cleanupStaleTokens: async () => 0,
           generateSlots: async () => 0,
           closeVideoRoom: async () => 0,
+          submitRefund: async () => 0,
+          issueInvoice: async () => 0,
+          sweepPayments: async () => 0,
         }),
         3,
       ),

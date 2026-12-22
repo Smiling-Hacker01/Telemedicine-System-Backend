@@ -157,7 +157,7 @@ describe("Prescriptions & PHI Security Integration", () => {
     expect(body.data.prescription).not.toHaveProperty("digitalSignature");
 
     // Verify database row: the diagnosis and medications MUST BE ENCRYPTED in the DB
-    const dbRecord = await prisma.prescription.findUnique({
+    const dbRecord = await prisma.prescription.findFirst({
       where: { consultationId },
     });
 

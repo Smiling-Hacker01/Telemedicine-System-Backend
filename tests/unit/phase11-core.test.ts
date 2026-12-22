@@ -222,6 +222,7 @@ describe("LiveKit settings", () => {
       issues({
         NODE_ENV: "production",
         APP_PUBLIC_URL: "https://app.example",
+        API_PUBLIC_URL: "https://api.example",
         LIVEKIT_PUBLIC_URL: u,
       });
     expect(url("wss://calls.example")).toEqual([]);
