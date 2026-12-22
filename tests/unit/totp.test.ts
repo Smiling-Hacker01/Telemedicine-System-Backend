@@ -6,7 +6,7 @@ import {
 } from "../../src/shared/security/totp.js";
 
 describe("RFC 6238 TOTP Multi-Factor Authentication", () => {
-  it("should generate valid TOTP secret, URI, and 8 recovery codes", () => {
+  it("should generate a valid TOTP secret and otpauth URI", () => {
     const email = "doctor.test@amrutam.co.in";
     const result = generateMfaSecret(email);
 
@@ -14,7 +14,7 @@ describe("RFC 6238 TOTP Multi-Factor Authentication", () => {
     expect(result.encryptedSecret).toBeDefined();
     expect(result.uri).toContain("otpauth://totp/");
     expect(result.uri).toContain(encodeURIComponent(email));
-    expect(result.recoveryCodes).toHaveLength(8);
+    expect(result).not.toHaveProperty("recoveryCodes");
   });
 
   it("should successfully verify a current TOTP token generated with the secret", () => {

@@ -18,6 +18,22 @@ export const cancelBookingSchema = z.object({
     .max(500),
 });
 
+export const rescheduleBookingSchema = z.object({
+  newSlotId: uuid("newSlotId"),
+});
+
+/** `:reference` path parameter; letters may be typed in lower case. */
+export const bookingReferenceParams = z.object({
+  reference: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(
+      /^AMR-[A-Z0-9]{4,8}-[A-Z0-9]{6,12}$/,
+      "reference must look like AMR-20260101-XXXXXXXX",
+    ),
+});
+
 export const queryBookingsSchema = z.object({
   ...pagination(50, 20),
   status: z.nativeEnum(ConsultationStatus).optional(),
@@ -25,4 +41,5 @@ export const queryBookingsSchema = z.object({
 
 export type CreateBookingInput = z.infer<typeof createBookingSchema>;
 export type CancelBookingInput = z.infer<typeof cancelBookingSchema>;
+export type RescheduleBookingInput = z.infer<typeof rescheduleBookingSchema>;
 export type QueryBookingsInput = z.infer<typeof queryBookingsSchema>;

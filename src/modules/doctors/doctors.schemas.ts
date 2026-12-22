@@ -22,6 +22,8 @@ export const createDoctorProfileSchema = z.object({
 
 export const updateDoctorProfileSchema = z
   .object({
+    /** Changing it removes the verified badge until it is reviewed again. */
+    licenseNumber: text(3, 100).optional(),
     specialties: specialties.optional(),
     experienceYears: experienceYears.optional(),
     consultationFee: money("consultationFee").optional(),
@@ -31,14 +33,9 @@ export const updateDoctorProfileSchema = z
     message: "At least one field must be provided",
   });
 
-export const verifyDoctorSchema = z.object({
-  isVerified: z.boolean(),
-});
-
 export type CreateDoctorProfileInput = z.infer<
   typeof createDoctorProfileSchema
 >;
 export type UpdateDoctorProfileInput = z.infer<
   typeof updateDoctorProfileSchema
 >;
-export type VerifyDoctorInput = z.infer<typeof verifyDoctorSchema>;

@@ -94,7 +94,7 @@ describe("Auth & MFA Integration Workflows", () => {
       expect(res.statusCode).toBe(401);
     }
 
-    // 6th attempt should be blocked with 403 Forbidden (Account locked)
+    // 6th attempt is blocked with 403 ACCOUNT_LOCKED
     const blockedRes = await app.inject({
       method: "POST",
       url: "/api/v1/auth/login",
@@ -106,7 +106,7 @@ describe("Auth & MFA Integration Workflows", () => {
 
     expect(blockedRes.statusCode).toBe(403);
     const body = blockedRes.json();
-    expect(body.errorCode).toBe("FORBIDDEN");
+    expect(body.errorCode).toBe("ACCOUNT_LOCKED");
     expect(body.detail).toContain("locked");
 
     // Reset lockout for subsequent tests
@@ -127,10 +127,10 @@ describe("Auth & MFA Integration Workflows", () => {
     expect(setupRes.statusCode).toBe(200);
     const setupBody = setupRes.json();
     expect(setupBody.data.secret).toBeDefined();
-    expect(setupBody.data.recoveryCodes).toHaveLength(8);
+    // Recovery codes are only issued once enrolment is confirmed.
+    expect(setupBody.data.recoveryCodes).toBeUndefined();
 
     const secretBase32 = setupBody.data.secret;
-    const recoveryCode = setupBody.data.recoveryCodes[0];
 
     // Generate valid TOTP token
     const totp = new OTPAuth.TOTP({
@@ -151,6 +151,10 @@ describe("Auth & MFA Integration Workflows", () => {
     });
 
     expect(verifyRes.statusCode).toBe(200);
+    const recoveryCodes = verifyRes.json().data.recoveryCodes as string[];
+    expect(recoveryCodes).toHaveLength(10);
+    expect(verifyRes.json().data.tokens.accessToken).toBeDefined();
+    const recoveryCode = recoveryCodes[0];
 
     // 3. Next login attempt should now require MFA challenge
     const loginRes = await app.inject({
@@ -179,17 +183,29 @@ describe("Auth & MFA Integration Workflows", () => {
     expect(mfaLoginRes.statusCode).toBe(200);
     expect(mfaLoginRes.json().data.tokens.accessToken).toBeDefined();
 
-    // 5. Test recovery code login
+    // 5. A ticket is single-use: it cannot be reused after a successful login
+    const reused = await app.inject({
+      method: "POST",
+      url: "/api/v1/auth/mfa/recovery-login",
+      payload: { mfaTicket, recoveryCode },
+    });
+    expect(reused.statusCode).toBe(401);
+
+    // 6. Recovery code login with a fresh ticket
+    const secondTicket = (
+      await app.inject({
+        method: "POST",
+        url: "/api/v1/auth/login",
+        payload: { email: testEmail, password: testPassword },
+      })
+    ).json().data.mfaTicket;
     const recoveryLoginRes = await app.inject({
       method: "POST",
       url: "/api/v1/auth/mfa/recovery-login",
-      payload: {
-        mfaTicket,
-        recoveryCode,
-      },
+      payload: { mfaTicket: secondTicket, recoveryCode },
     });
 
     expect(recoveryLoginRes.statusCode).toBe(200);
-    expect(recoveryLoginRes.json().data.remainingRecoveryCodes).toBe(7);
+    expect(recoveryLoginRes.json().data.remainingRecoveryCodes).toBe(9);
   });
 });
