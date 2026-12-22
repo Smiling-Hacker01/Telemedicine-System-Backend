@@ -139,6 +139,9 @@ describe("OpenAPI Contract & Observability Health Endpoints", () => {
       "POST /api/v1/auth/verify-email/resend",
       "POST /api/v1/files/:id/complete",
       "POST /api/v1/doctors/me/verification-requests/:id/submit",
+      "POST /api/v1/notifications/:id/read",
+      "POST /api/v1/notifications/read-all",
+      "POST /api/v1/admin/reviews/:id/unhide",
     ]);
     const problems: string[] = [];
     for (const r of app.routeTable.filter((r) => r.url.startsWith("/api/"))) {

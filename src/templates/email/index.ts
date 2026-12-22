@@ -222,6 +222,115 @@ ${refund}`.trimEnd(),
       };
     },
   },
+  "booking-rescheduled": {
+    subject: "Your consultation was moved",
+    vars: z
+      .object({
+        firstName: name,
+        doctorName: name,
+        bookingReference: z.string().min(1).max(64),
+        startsAt: instant,
+        timeZone: tz,
+        manageUrl: link,
+      })
+      .strict(),
+    render: (v: {
+      firstName: string;
+      doctorName: string;
+      bookingReference: string;
+      startsAt: Date;
+      timeZone: string;
+      manageUrl: string;
+    }) => {
+      const when = formatWhen(v.startsAt, v.timeZone);
+      return {
+        html: `<p>Hello ${escapeHtml(v.firstName)},</p>
+<p>Your consultation ${escapeHtml(v.bookingReference)} with <strong>${escapeHtml(v.doctorName)}</strong> now takes place on <strong>${escapeHtml(when)}</strong>.</p>
+${button("View booking", v.manageUrl)}`,
+        text: `Hello ${v.firstName},
+
+Your consultation ${v.bookingReference} with ${v.doctorName} now takes place on ${when}.
+
+View booking: ${v.manageUrl}`,
+      };
+    },
+  },
+  "payment-receipt": {
+    subject: "Payment received",
+    vars: z
+      .object({
+        firstName: name,
+        bookingReference: z.string().min(1).max(64),
+        /** Fixed-point, e.g. "750.00". */
+        amount: z.string().regex(/^\d{1,10}\.\d{2}$/),
+        currency: z.string().regex(/^[A-Z]{3}$/),
+        paidAt: instant,
+        timeZone: tz,
+        manageUrl: link,
+      })
+      .strict(),
+    render: (v: {
+      firstName: string;
+      bookingReference: string;
+      amount: string;
+      currency: string;
+      paidAt: Date;
+      timeZone: string;
+      manageUrl: string;
+    }) => {
+      const when = formatWhen(v.paidAt, v.timeZone);
+      const paid = `${v.currency} ${v.amount}`;
+      return {
+        html: `<p>Hello ${escapeHtml(v.firstName)},</p>
+<p>We received your payment of <strong>${escapeHtml(paid)}</strong> for consultation ${escapeHtml(v.bookingReference)} on ${escapeHtml(when)}.</p>
+<p>Your tax invoice will be ready to download from the booking shortly.</p>
+${button("View booking", v.manageUrl)}`,
+        text: `Hello ${v.firstName},
+
+We received your payment of ${paid} for consultation ${v.bookingReference} on ${when}.
+Your tax invoice will be ready to download from the booking shortly.
+
+View booking: ${v.manageUrl}`,
+      };
+    },
+  },
+  "consultation-reminder": {
+    subject: "Your consultation is coming up",
+    vars: z
+      .object({
+        firstName: name,
+        /** The other party: the doctor for a patient, the patient for a doctor. */
+        withName: name,
+        startsAt: instant,
+        timeZone: tz,
+        lead: z.enum(["24h", "1h"]),
+        joinUrl: link,
+      })
+      .strict(),
+    render: (v: {
+      firstName: string;
+      withName: string;
+      startsAt: Date;
+      timeZone: string;
+      lead: "24h" | "1h";
+      joinUrl: string;
+    }) => {
+      const when = formatWhen(v.startsAt, v.timeZone);
+      const soon = v.lead === "1h" ? "in about an hour" : "tomorrow";
+      return {
+        html: `<p>Hello ${escapeHtml(v.firstName)},</p>
+<p>Your consultation with <strong>${escapeHtml(v.withName)}</strong> is ${soon}, on <strong>${escapeHtml(when)}</strong>.</p>
+<p>You can join from 10 minutes before the start.</p>
+${button("Open consultation", v.joinUrl)}`,
+        text: `Hello ${v.firstName},
+
+Your consultation with ${v.withName} is ${soon}, on ${when}.
+You can join from 10 minutes before the start.
+
+Open consultation: ${v.joinUrl}`,
+      };
+    },
+  },
 } as const;
 
 export type EmailTemplateName = keyof typeof templates;

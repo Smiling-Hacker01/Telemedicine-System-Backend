@@ -12,6 +12,7 @@ import {
 import { invalidateSearchCache } from "../search/search-cache.js";
 import type { RequestMeta } from "../../shared/http/request-meta.js";
 import { prisma } from "../../config/database.js";
+import { notificationsService } from "../notifications/notifications.service.js";
 import { env } from "../../config/environment.js";
 import { logger } from "../../config/logger.js";
 import { auditService } from "../../shared/security/audit.service.js";
@@ -320,6 +321,18 @@ export class ConsultationLifecycleService {
         "Unpaid booking expired and its slot was released",
       );
     }
+    // Every cancellation path ends here, so the parties hear of each one
+    // (Phase 13). A doctor never heard of a booking that was never paid.
+    await notificationsService.queue({
+      kind: "booking.cancelled",
+      consultationId: outcome.consultation.id,
+      notifyDoctor:
+        outcome.previousStatus !== ConsultationStatus.PENDING_PAYMENT,
+    });
+    await notificationsService.cancelReminders(
+      outcome.consultation.id,
+      outcome.consultation.scheduledStartTime,
+    );
   }
 }
 

@@ -158,6 +158,14 @@ const environmentSchema = z.object({
     .regex(/^\d{4,8}$/)
     .default("999312"),
   INVOICE_GST_PERCENT: percent.default(0),
+
+  // In-app notifications older than this are deleted (Phase 13).
+  NOTIFICATION_RETENTION_DAYS: z.coerce
+    .number()
+    .int()
+    .min(30)
+    .max(3650)
+    .default(180),
   // How far a webhook timestamp may be from now before it is refused (replay window).
   PAYMENT_WEBHOOK_TOLERANCE_SEC: z.coerce
     .number()

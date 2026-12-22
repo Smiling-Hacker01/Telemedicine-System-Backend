@@ -5,6 +5,7 @@ import {
   Prisma,
 } from "@prisma/client";
 import { prisma } from "../../config/database.js";
+import { notificationsService } from "../notifications/notifications.service.js";
 import { auditService } from "../../shared/security/audit.service.js";
 import {
   ConcurrencyConflictError,
@@ -149,6 +150,13 @@ export class ConsultationsService {
         ...(overridden ? { overrideReason: input.overrideReason } : {}),
       },
     });
+    if (overridden) {
+      await notificationsService.queue({
+        kind: "booking.confirmed",
+        consultationId,
+      });
+      await notificationsService.scheduleReminders(consultation);
+    }
     if (TERMINAL_STATUSES.has(to)) {
       await announceConsultationEnded({ ...consultation, status: to });
     } else {

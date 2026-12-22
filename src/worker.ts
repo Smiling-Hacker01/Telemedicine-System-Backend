@@ -38,6 +38,7 @@ import { invoicesService } from "./modules/payments/invoices.service.js";
 import { sweepPayments } from "./modules/payments/payments-sweep.js";
 import { refundsService } from "./modules/payments/refunds.service.js";
 import { identityService } from "./modules/auth/identity.service.js";
+import { notificationsService } from "./modules/notifications/notifications.service.js";
 
 async function main() {
   initSentry();
@@ -54,6 +55,8 @@ async function main() {
     submitRefund: (refundId) => refundsService.submit(refundId),
     issueInvoice: (paymentId) => invoicesService.issue(paymentId),
     sweepPayments: () => sweepPayments(),
+    dispatchNotification: (event) => notificationsService.dispatch(event),
+    sweepNotifications: () => notificationsService.sweep(),
   });
 
   const queue = new BullMqJobQueue();

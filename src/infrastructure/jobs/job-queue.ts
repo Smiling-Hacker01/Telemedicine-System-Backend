@@ -34,6 +34,11 @@ export interface JobQueue {
     payload: JobPayload<N>,
     opts?: EnqueueOptions,
   ): Promise<{ id: string }>;
+  /**
+   * Drops a job that has not started (a delayed reminder that no longer
+   * applies). True when one was removed; a running or finished job stays.
+   */
+  remove(jobId: string): Promise<boolean>;
   close(): Promise<void>;
 }
 
@@ -126,6 +131,19 @@ export class BullMqJobQueue implements JobQueue {
     return { id: job.id! };
   }
 
+  async remove(jobId: string): Promise<boolean> {
+    const job = await this.queue.getJob(jobId);
+    if (!job || !((await job.isDelayed()) || (await job.isWaiting())))
+      return false;
+    try {
+      await job.remove();
+      return true;
+    } catch {
+      // Picked up by a worker a moment ago: it checks the booking itself.
+      return false;
+    }
+  }
+
   async close(): Promise<void> {
     await this.queue.close();
     await this.connection.quit().catch(() => this.connection.disconnect());
@@ -189,6 +207,11 @@ export class InlineJobQueue implements JobQueue {
     }
     this.deadLetters.push(record);
     return { id };
+  }
+
+  /** Inline jobs run at once, so there is never one left to remove. */
+  async remove(_jobId: string): Promise<boolean> {
+    return false;
   }
 
   async close(): Promise<void> {}

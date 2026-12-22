@@ -58,6 +58,7 @@ import {
 import { decideWebhookEffect, type WebhookOutcome } from "./payment-state.js";
 import type { SandboxCompleteInput } from "./payments.schemas.js";
 import { queueRefund, refundsService } from "./refunds.service.js";
+import { notificationsService } from "../notifications/notifications.service.js";
 import { signWebhookPayload } from "../../infrastructure/payments/webhook-signature.js";
 
 type RequestingUser = { userId: string; role: UserRole };
@@ -73,6 +74,8 @@ interface Applied {
   /** A refund to send to the provider. */
   sendRefundId?: string;
   invoiceDue?: boolean;
+  /** The payment confirmed its booking (PENDING_PAYMENT to SCHEDULED). */
+  scheduled?: boolean;
   /** The refund the event was about. */
   refundId?: string;
 }
@@ -497,7 +500,16 @@ export class PaymentsService {
       );
     }
     if (result.sendRefundId) await queueRefund(result.sendRefundId);
-    if (result.invoiceDue) await queueInvoice(target.id);
+    if (result.invoiceDue) {
+      await queueInvoice(target.id);
+      const paid = { id: target.id, consultationId: target.consultationId };
+      if (result.scheduled) await notificationsService.onBookingPaid(paid);
+      else
+        await notificationsService.queue({
+          kind: "payment.receipt",
+          paymentId: paid.id,
+        });
+    }
     return { status: result.outcome };
   }
 
@@ -627,7 +639,11 @@ export class PaymentsService {
     }
     // Paid only after the consultation (an admin override): it earns now.
     await ledgerService.accrue(tx, now);
-    return { outcome: effect.outcome, invoiceDue: true };
+    return {
+      outcome: effect.outcome,
+      invoiceDue: true,
+      scheduled: effect.scheduleConsultation,
+    };
   }
 
   /**

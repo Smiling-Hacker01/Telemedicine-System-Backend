@@ -329,3 +329,21 @@ export class VerificationRequestStateError extends AppError {
     super(409, "VERIFICATION_REQUEST_STATE", message);
   }
 }
+
+/**
+ * A review cannot be written or changed in the state it is in (Phase 13):
+ * the consultation is not completed, it was already reviewed, the 7-day
+ * edit window has closed, or an administrator hid the review.
+ */
+export class ReviewStateError extends AppError {
+  constructor(
+    code:
+      | "REVIEW_NOT_ALLOWED"
+      | "REVIEW_EXISTS"
+      | "REVIEW_EDIT_WINDOW_CLOSED"
+      | "REVIEW_HIDDEN",
+    message: string,
+  ) {
+    super(409, code, message);
+  }
+}

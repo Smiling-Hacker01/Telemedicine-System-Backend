@@ -26,6 +26,7 @@ import { prisma } from "../../src/config/database.js";
 import { encryptData } from "../../src/shared/security/crypto.js";
 import { getObjectStorage } from "../../src/infrastructure/storage/object-storage.js";
 import { invoicesService } from "../../src/modules/payments/invoices.service.js";
+import { notificationsService } from "../../src/modules/notifications/notifications.service.js";
 import { signatureDigest } from "../../src/modules/prescriptions/prescription-signature.js";
 import {
   authHeader,
@@ -269,7 +270,30 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
       where: { id: prescriptionId },
     });
     digest = signatureDigest(digitalSignature);
+
+    // Phase 13: a review of the consultation and the notifications its
+    // booking sends (in-app, with names and times in them).
+    await prisma.review.create({
+      data: {
+        consultationId,
+        doctorId,
+        patientId: users.patient.id,
+        rating: 4,
+        comment: "Scan review",
+      },
+    });
+    await notificationsService.dispatch({
+      kind: "booking.confirmed",
+      consultationId,
+    });
+    await notificationsService.updatePreferences(users.patient.id, {
+      reminderSms: true,
+    });
   });
+
+  /** A calendar day relative to today (UTC), YYYY-MM-DD. */
+  const day = (offset: number) =>
+    new Date(Date.now() + offset * 24 * 3600_000).toISOString().slice(0, 10);
 
   afterAll(async () => {
     await data.cleanup();
@@ -346,6 +370,21 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     "/api/v1/admin/payouts": () => `/api/v1/admin/payouts?doctorId=${doctorId}`,
     "/api/v1/admin/payouts/balances": () =>
       "/api/v1/admin/payouts/balances?limit=100",
+    // Phase 13
+    "/api/v1/reviews/mine": () => "/api/v1/reviews/mine",
+    "/api/v1/doctors/:id/reviews": () => `/api/v1/doctors/${doctorId}/reviews`,
+    "/api/v1/admin/reviews": () => `/api/v1/admin/reviews?doctorId=${doctorId}`,
+    "/api/v1/notifications": () => "/api/v1/notifications",
+    "/api/v1/notifications/unread-count": () =>
+      "/api/v1/notifications/unread-count",
+    "/api/v1/notifications/preferences": () =>
+      "/api/v1/notifications/preferences",
+    "/api/v1/admin/analytics/timeseries": () =>
+      `/api/v1/admin/analytics/timeseries?from=${day(-30)}&to=${day(0)}`,
+    "/api/v1/doctors/me/earnings/timeseries": () =>
+      `/api/v1/doctors/me/earnings/timeseries?from=${day(-30)}&to=${day(0)}&interval=week`,
+    "/api/v1/admin/audit-logs/export": () =>
+      `/api/v1/admin/audit-logs/export?from=${encodeURIComponent(new Date(Date.now() - 3600_000).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 3600_000).toISOString())}`,
   };
 
   /** Routes whose replies may carry each kind of PHI (to permitted callers). */
@@ -373,6 +412,7 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
   /** Administrators may see account emails here, nothing more personal. */
   const ADMIN_EMAIL_ROUTES = new Set([
     "/api/v1/admin/audit-logs",
+    "/api/v1/admin/audit-logs/export",
     "/api/v1/admin/doctors",
     "/api/v1/admin/doctors/:id",
     "/api/v1/admin/users",
@@ -423,9 +463,12 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
         if (res.statusCode !== 200) continue;
         served++;
 
-        // A PDF has no keys; who may open one is checked in its own tests.
-        const isPdf = res.headers["content-type"] === "application/pdf";
-        const keys = isPdf ? new Set<string>() : collectKeys(res.json());
+        // A PDF or a CSV has no keys; who may open one is checked in its
+        // own tests. Their bodies are still searched for values below.
+        const isJson = String(res.headers["content-type"]).startsWith(
+          "application/json",
+        );
+        const keys = isJson ? collectKeys(res.json()) : new Set<string>();
         for (const k of SECRET_KEYS) {
           if (keys.has(k)) findings.push(`${where}: secret key ${k}`);
         }
