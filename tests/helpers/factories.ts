@@ -108,7 +108,9 @@ export class TestData {
       fee?: number;
       specialties?: string[];
       experienceYears?: number;
+      /** Sets totalReviews too (1 unless given): a rating needs reviews. */
       rating?: number;
+      totalReviews?: number;
       bio?: string;
       firstName?: string;
       lastName?: string;
@@ -129,7 +131,12 @@ export class TestData {
         experienceYears: opts.experienceYears ?? 5,
         consultationFee: new Prisma.Decimal(opts.fee ?? 500),
         isVerified: opts.verified ?? true,
-        rating: new Prisma.Decimal(opts.rating ?? 5),
+        ...(opts.rating !== undefined
+          ? {
+              rating: new Prisma.Decimal(opts.rating),
+              totalReviews: opts.totalReviews ?? 1,
+            }
+          : {}),
         bio: opts.bio,
       },
     });
@@ -271,6 +278,11 @@ export class TestData {
       const consultationScope: Prisma.ConsultationWhereInput = {
         OR: [{ patientId: { in: userIds } }, { doctorId: { in: doctorIds } }],
       };
+      // Reviews hold their consultation and doctor (Phase 13); notifications
+      // and preferences cascade from User.
+      await prisma.review.deleteMany({
+        where: { consultation: consultationScope },
+      });
       await prisma.prescription.deleteMany({
         where: { consultation: consultationScope },
       });

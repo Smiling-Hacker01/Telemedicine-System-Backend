@@ -79,6 +79,8 @@ async function harness(
       submitRefund: async () => 0,
       issueInvoice: async () => 0,
       sweepPayments: async () => 0,
+      dispatchNotification: async () => 0,
+      sweepNotifications: async () => 0,
       ...deps,
     }),
     onDeadLetter: (d) => deadLetters.push(d),
@@ -312,6 +314,7 @@ describe("job queue on Redis", () => {
       "availability.generate",
       "bookings.maintenance",
       "files.cleanup",
+      "notifications.sweep",
       "payments.sweep",
     ]);
     expect(
@@ -334,6 +337,7 @@ describe("job queue on Redis", () => {
       "auth.tokens.cleanup",
       "availability.generate",
       "files.cleanup",
+      "notifications.sweep",
       "payments.sweep",
     ]);
   });
@@ -360,6 +364,8 @@ describe("the process-wide queue", () => {
         submitRefund: async () => 0,
         issueInvoice: async () => 0,
         sweepPayments: async () => 0,
+        dispatchNotification: async () => 0,
+        sweepNotifications: async () => 0,
       }),
     );
     expect(setJobQueue(inline)).toBeNull();

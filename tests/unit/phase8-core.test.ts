@@ -208,6 +208,31 @@ describe("email templates", () => {
       timeZone: "Asia/Kolkata",
       refundPending: true,
     },
+    "booking-rescheduled": {
+      firstName: "Asha",
+      doctorName: "Dr. Vaidya",
+      bookingReference: "AMR-123",
+      startsAt,
+      timeZone: "Asia/Kolkata",
+      manageUrl: "https://app.example/bookings/1",
+    },
+    "payment-receipt": {
+      firstName: "Asha",
+      bookingReference: "AMR-123",
+      amount: "750.00",
+      currency: "INR",
+      paidAt: startsAt,
+      timeZone: "Asia/Kolkata",
+      manageUrl: "https://app.example/bookings/1",
+    },
+    "consultation-reminder": {
+      firstName: "Asha",
+      withName: "Dr. Vaidya",
+      startsAt,
+      timeZone: "Asia/Kolkata",
+      lead: "1h",
+      joinUrl: "https://app.example/consultations/1",
+    },
     "password-changed": {
       firstName: "Asha",
       resetUrl: "https://app.example/forgot-password",
@@ -236,6 +261,9 @@ describe("email templates", () => {
       for (const [key, value] of Object.entries(vars[name])) {
         if (
           key === "startsAt" ||
+          key === "paidAt" ||
+          // Shown as words ("in about an hour"), checked in phase13-core.
+          key === "lead" ||
           key === "timeZone" ||
           typeof value === "boolean"
         )
@@ -454,6 +482,8 @@ describe("job handlers", () => {
       submitRefund: noop,
       issueInvoice: noop,
       sweepPayments: noop,
+      dispatchNotification: noop,
+      sweepNotifications: noop,
     });
   const email = {
     to: "asha@example.com",
@@ -554,6 +584,8 @@ describe("inline job queue", () => {
           submitRefund: async () => 0,
           issueInvoice: async () => 0,
           sweepPayments: async () => 0,
+          dispatchNotification: async () => 0,
+          sweepNotifications: async () => 0,
         }),
         3,
       ),
