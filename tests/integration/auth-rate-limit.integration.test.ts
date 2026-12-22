@@ -71,10 +71,10 @@ describe("Auth rate limits", () => {
       "CASE.TEST@test.amrutam.local ",
     ];
     for (let i = 0; i < LIMIT; i++) {
-      expect((await loginFrom(ips[i], variants[i])).statusCode).toBe(401);
+      expect((await loginFrom(ips[i]!, variants[i]!)).statusCode).toBe(401);
     }
     expect(
-      (await loginFrom(ips[3], "case.test@test.amrutam.local")).statusCode,
+      (await loginFrom(ips[3]!, "case.test@test.amrutam.local")).statusCode,
     ).toBe(429);
   });
 

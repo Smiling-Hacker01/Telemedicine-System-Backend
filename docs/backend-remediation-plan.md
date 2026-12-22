@@ -313,6 +313,26 @@ Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
 | 44 | Generate `docs/api/openapi.json` from the route schemas (`scripts/generate-openapi.ts`); CI fails if the committed file differs from the generated one | The contract test checks that every route has request **and** response schemas and that `components.schemas` isn't empty |
 | 47 (seed) | Seed uses `upsert` everywhere with stable natural keys | `db:seed` twice → no error and the same row counts |
 
+**As built (2026-12-20)**
+- **Metric labels (QA-48a):** `route` is the matched route pattern, or `UNMATCHED` (`routeLabel()`), so the number of series is bounded by the route table. 500 unknown URLs add only `UNMATCHED`, and an id never appears in a label. The unused `amrutam_active_availability_slots` gauge (never set) is removed.
+- **`/metrics` access (QA-48b):** new optional `METRICS_TOKEN` (min 32 characters, distinct from every other secret).
+  - When it is set, a scrape needs `Authorization: Bearer <token>`, compared in constant time over SHA-256 digests. Anything else is `401 UNAUTHORIZED` with `WWW-Authenticate: Bearer realm="metrics"`.
+  - Unset in production, `/metrics` is a `404`; unset elsewhere, it is open.
+  - The route is always registered, so the route table and API document never depend on configuration.
+  - `/metrics` is no longer exempt from rate limiting.
+- **API docs:** new `ENABLE_API_DOCS` (`true`/`false`). The Swagger UI and `/docs/json` default to on outside production and off in production. The document itself is always built.
+- **404 floods (found on the way):** `@fastify/rate-limit` skips the not-found handler by default, so unknown URLs were unlimited. They now share the per-IP limit (`429` after `RATE_LIMIT_MAX_PER_MINUTE`).
+- **OpenAPI (QA-44):**
+  - 19 shared DTOs (`src/app/api-components.ts`) are `components.schemas`, and every identical inline copy becomes a `$ref`, including nested ones.
+  - `scripts/generate-openapi.ts` (`npm run openapi:generate`) writes `docs/api/openapi.json`; `--check` (`npm run openapi:check`, a new CI step) fails when the committed file differs. A contract test asserts the same.
+  - Servers are relative (`/`), so the file does not depend on `PORT`.
+  - The committed file was stale (31 of 40 paths); it is now generated.
+  - `/healthz` and `/readyz` have response schemas.
+  - The route table records request schemas, and a contract test requires a params schema for every path parameter and a body schema for every write. The exceptions are the webhook (verified on its raw bytes) and `logout-all` (no input).
+  - `scripts/export-openapi.ts` is replaced.
+- **Seed (QA-47b):** every record is keyed on a natural key: email, licence, doctor plus slot times, and booking reference. The demo consultation, payment and prescription are created once, in one transaction. Slot times are 10:00–14:30 in `DEFAULT_TIMEZONE`, no longer the server's local time. Two runs leave identical row counts (users, doctors, slots, consultations, payments, prescriptions), checked by the regression test on a throwaway database.
+- **Also:** removed the deprecated, no-op `disableRequestLogging` Fastify option (Fastify has no logger here; Pino logs requests).
+
 ---
 
 ## 4b. Audit-Gap Features (Phases 8–13)
@@ -331,6 +351,59 @@ The same Definition of Done (Section 1) applies to every feature here. Each feat
 | Error tracking | Optional **Sentry** SDK, on only when `SENTRY_DSN` is set; PHI scrubbed by `beforeSend` | Off in tests | The scrubber removes the redaction-list keys |
 | Clock | `Clock` interface (introduced in Phase 3) used by every job | Fake clock in tests | — |
 
+**As built (2026-12-20)**
+- **Jobs:** BullMQ 6 on the existing Redis, under `${REDIS_KEY_PREFIX}bull`, with a dedicated connection.
+  - Job definitions with zod payloads (`src/infrastructure/jobs/definitions.ts`): `email.send`, `sms.send`, `bookings.maintenance`, `files.cleanup`. Payloads are checked when enqueued and again when run.
+  - `JobQueue` interface (the plan's `JobRunner`) with `BullMqJobQueue` (production) and `InlineJobQueue` (tests: same retry and dead-letter rules, no delay). `getJobQueue()` / `setJobQueue()` give one process-wide queue.
+  - `JOB_MAX_ATTEMPTS` attempts with exponential backoff (5 s, 10 s, 20 s, ...). A bad payload or a 4xx outcome (invalid template variables, a refused number, a rate limit) fails at once (`PermanentJobError` → BullMQ `UnrecoverableError`), as do unknown job names.
+  - **Dead letters** are the queue's failed set: kept 7 days (at most 50,000), inspectable and retryable; completed jobs are kept 1 hour. A separate dead-letter queue was not built, because it would keep personal data (addresses in payloads) with no expiry. Each job that gives up is logged with id and name only, and reported to Sentry.
+  - Job ids (`[A-Za-z0-9._-]{1,200}`) deduplicate a unit of work.
+  - **Worker process** `src/worker.ts` (`npm run dev:worker`, `node dist/worker.js`, compose service `worker`, same image). It keeps `bookings.maintenance` (every `BOOKING_MAINTENANCE_INTERVAL_SEC`, removed at 0) and `files.cleanup` (every 5 min) scheduled with idempotent `upsertJobScheduler`, so the schedule exists once whatever the number of workers. On SIGTERM it finishes running jobs, then closes.
+  - The API no longer runs the in-process maintenance timer (`startBookingMaintenance` removed).
+- **Email:** `Mailer` → `SmtpMailer` (Nodemailer; 10 s connect and greeting, 20 s socket timeouts) and `MemoryMailer`.
+  - Templates in `src/templates/email/`: `email-verification`, `password-reset`, `booking-confirmed`, `booking-cancelled`. They are plain HTML in one shared layout (no MJML), and each has a strict variable schema: a missing, unknown or invalid variable throws, so no half-filled email goes out. Links must be http(s), every variable is HTML-escaped, times are formatted in the given IANA zone, and dates accept a `Date` or an ISO timestamp (job payloads are JSON).
+  - Subjects are fixed per template, so no name, date or clinical detail reaches a subject line.
+  - Mailpit 1.27 runs in compose (SMTP 1026, UI 8026) and in CI.
+- **SMS:** `SmsSender` → `DevSmsSender` (Redis list `sms:outbox`, last 1,000).
+  - Numbers are normalised to E.164, and a 10-digit Indian mobile number gains `+91`.
+  - Each number gets `SMS_RATE_LIMIT_PER_HOUR` messages; the counter key is a SHA-256 of the number, and the window is set atomically with its expiry.
+  - The production provider waits for the open item in Section 8.
+- **Files:** `ObjectStorage` → `S3ObjectStorage` (AWS SDK v3).
+  - **Deviations:** **SeaweedFS 4.58** stands in for MinIO, whose images cannot be pulled here; it speaks the same S3 API, and the adapter is endpoint-agnostic. Uploads use a **presigned POST policy** instead of a presigned PUT, because the policy lets storage itself enforce `content-length-range 1..sizeBytes`, the exact `Content-Type` and the key.
+  - API: `POST /files/uploads` (201, file plus form), `POST /files/:id/complete`, `GET /files/:id` and `GET /files/:id/download` (a signed 5-minute link, `Cache-Control: no-store`, audited).
+  - Purposes: `doctor-verification` (PDF, PNG or JPEG, 10 MB, doctors) and `consultation-attachment` (PDF, PNG, JPEG or WebP, 20 MB, patients and doctors).
+  - Object keys are `<purpose>/<uuid>`; the filename is display-only (no slashes or control characters, at most 200 characters) and goes out as an RFC 5987 `Content-Disposition`.
+  - Completion checks the stored size and the **magic bytes** against the declared type. On a mismatch it deletes the object and marks the file `REJECTED` (422). It is idempotent once `READY`, and refused after the upload window closes.
+  - Owner or admin only; everyone else gets a 404. A user may have at most 20 unfinished uploads, enforced under a per-user advisory lock, so concurrent requests cannot exceed it.
+  - Audits: `FILE_UPLOAD_STARTED`, `FILE_UPLOAD_COMPLETED`, `FILE_UPLOAD_REJECTED`, `FILE_DOWNLOAD_URL_ISSUED`.
+  - Storage errors become `503`. The SDK's default is no timeout at all, so the client now sets a 5 s connect and 30 s request timeout, 3 attempts. The SDK only *warns* on a request timeout unless `throwOnRequestTimeout` is set; a test against a server that never answers caught this.
+  - **Cleanup:** `files.cleanup` deletes objects of uploads unfinished 1 minute past `expiresAt`, then marks them `EXPIRED`. A failed delete leaves the row `PENDING` for the next run. Completion only succeeds before `expiresAt`, so the two never act on the same file.
+  - Outside production the API and the worker create the bucket at start-up if it is missing.
+  - Table `file_uploads` (migration `20261223090000_file_uploads`). Consumers come in Phases 9, 11 and 12.
+- **PDF:** `renderPdf(spec)` (PDFKit 0.21) with embedded, subset Noto Sans and Noto Sans Devanagari (OFL, in `assets/fonts`, copied into the image). Text is split into script runs, so mixed English and Hindi lines use the right font.
+  - Tests read the text layer back with pdfjs and check both scripts, the metadata and multi-page flow.
+  - **Limitation:** words with a reph or an i-matra (e.g. पर्चा, पिएं) are shaped correctly on the page, but PDFKit writes their *text layer* in glyph order, so copy-paste and search of those words come out reordered. If searchable Hindi matters for prescriptions (Phase 12), revisit with a HarfBuzz-based renderer.
+- **Sentry:** `@sentry/node` **10** (11 pulls in bundler plugins with vulnerable `glob`/`minimatch`), on only with `SENTRY_DSN`.
+  - Errors only: no tracing and no default integrations that attach request data.
+  - Reports 5xx responses (tags: route pattern, method, correlation id; the user by id only) and jobs that gave up.
+  - `scrubEvent`:
+    - keeps only safe headers and the URL path;
+    - drops bodies, query strings and cookies;
+    - redacts extras, contexts and breadcrumbs with the QA-47 redactor;
+    - cuts messages to their first line, because Prisma validation errors quote the data.
+  - Tested end to end against a local fake Sentry endpoint, including that a 4xx is not reported.
+- **Clock:** `Clock` / `systemClock` / `FixedClock` in `src/shared/time/clock.ts`, used by the files service; jobs that decide by time take it.
+- **Found on the way (P8-01):** unscoped lists (`/admin/doctors`, `/admin/bookings`, the admin dashboard, `/admin/audit-logs`, public doctor search) load each row's account with a second Prisma query. A user deleted in between made the required relation null, and the request failed with **500** ("Inconsistent query result"; reproduced 285 times in 8 s under churn); the count could also disagree with the page. They now read in one REPEATABLE READ snapshot (`SNAPSHOT_READ`), which also makes the dashboard figures agree with each other. Regression: `phase8-platform › P8-01`.
+- **Also:**
+  - CI runs Mailpit (a service) and SeaweedFS (started after checkout, because it needs the repository's credentials file).
+  - The coverage thresholds are raised to the Section 6 bar (lines, functions and statements 85 %, branches 80 %).
+  - `docker-compose.yml` lost the obsolete `version` key and shares one environment block between `app` and `worker`.
+  - **Resolved in Phase 9** (`npm audit` now reports 0): at the end of Phase 8, `npm audit --omit=dev` reported advisories that Phase 8 does not introduce:
+    - `zod < 4`: memory exhaustion on oversized constrained collections. The fix is a Zod 4 migration across the codebase; Fastify's 1 MB body limit mitigates it meanwhile.
+    - `@fastify/static` through `@fastify/swagger-ui` 5 (fixed in 6).
+    - `glob`/`minimatch` through swagger-ui.
+    - `deepmerge-ts`/`effect` through `@prisma/config` (Prisma 7).
+
 ### Phase 9: Identity and self-verification (decision D1)
 
 - **Everyone verifies their email.** `isEmailVerified` becomes real. Registration sends a verification link (single-use token, stored hashed, 24 h expiry, resend rate-limited). Unverified accounts **can log in** but **can't book** (patients) or **submit credentials** (doctors).
@@ -341,6 +414,18 @@ The same Definition of Done (Section 1) applies to every feature here. Each feat
 
 Edge cases: an expired token, an already-used token, a token for a deleted user, a resubmission while one is still pending → 409, an admin can't deactivate themselves, the last remaining admin can't be deactivated.
 
+**As built (Phase 9):**
+
+- **Dependencies:** all `npm audit` advisories cleared. Zod 4 with `fastify-type-provider-zod` 7 (response conversions are codecs), `@fastify/swagger-ui` 6, Vitest 5, and overrides for `effect` and `deepmerge-ts` under `@prisma/config`.
+- **Emailed tokens** (`user_tokens`): 256-bit, stored as SHA-256, one table with a purpose. A conditional update consumes a token, so concurrent uses can't both win; issuing a new one deletes the unused ones. Failures are audited with the reason, against the token's owner when known. The worker's hourly `auth.tokens.cleanup` removes them a day after they lapse.
+- **Email verification:** resend is limited to one per minute and 5 per hour per user. The gate on booking and credential submission reads the cached auth state, which verification invalidates. If the email can't be queued, registration still succeeds and the user can ask for another link.
+- **Passwords:** a reset or change revokes refresh tokens, bumps `tokenVersion`, clears the lockout and emails a notice. Change returns a fresh session. "Last 5" means the current password and the 4 before it (`password_history`). A reused password leaves the reset link usable. A completed reset also verifies the email, since the link proves the address. Reset emails are limited to 5 per address per hour.
+- **Verification requests:** a partial unique index allows one open request per doctor. The licence number is copied from the profile on submit; approval requires it to be unchanged. It can't change while under review; changing it later removes the badge. The direct `PATCH /doctors/:id/verify` is gone: approval is the only way to a badge, and `POST /admin/doctors/:id/revoke-verification` removes one.
+- **Admin routes authenticate on request**, before the body is validated, so callers who aren't admins get 401/403 rather than validation details.
+- **Found on the way (fixed):** `mfa/disable` counted wrong codes towards the lockout but never enforced it, so a stolen session could keep guessing. It now returns `ACCOUNT_LOCKED`, as does the new admin MFA reset.
+- **Tooling:** on Windows, running Vitest 5 from a lower-case drive path (`d:\...`, common in VS Code terminals) failed every file at load. The npm test scripts now go through `scripts/vitest.mjs`, which normalises the path.
+- **Not testable here:** the last-active-admin rule is tested with the count stubbed, because parallel test files create admins in the same database; the count itself is tested separately.
+
 ### Phase 10: Scheduling
 
 - **Weekly templates:** `ScheduleTemplate` (weekday, start, end, slot length, buffer, timezone, effective from/to). A daily job generates 14 days of slots ahead through the same advisory-lock path as manual creation. Changing a template never touches booked slots.
@@ -348,6 +433,21 @@ Edge cases: an expired token, an already-used token, a token for a deleted user,
 - `GET /bookings/by-reference/:ref` (BOLA-checked); `GET /specialties` (from a catalogue table, cached); `nextAvailableSlot` on search cards through one `LATERAL` query (no N+1).
 
 Edge cases: rescheduling to a slot taken by someone else at the same moment (concurrency test), rescheduling to the same slot, rescheduling after the consultation started → 409, timezone/DST correctness for template generation.
+
+**As built (Phase 10):**
+
+- **Templates** (`schedule_templates`): `GET/POST /availability/templates`, `PATCH/DELETE /availability/templates/:id`. Creating or changing one applies it at once; the worker's daily `availability.generate` job applies all of them, 14 local days ahead with today included. One declarative `sync` does both: it compares the slots a template has with the ones it should have, so repeated or concurrent runs change nothing. The slots are read in one query and inserted together, under the same per-doctor advisory lock as manual creation.
+- **What a template never overrides:** a booked slot (it is marked `closeOnRelease` if it no longer fits, and closes instead of re-opening when the booking ends), a slot the doctor opened by hand, and a slot the doctor cancelled after making the template (`cancelledAt`). Slots withdrawn by a template change can come back.
+- **Limits:** at most 50 templates per doctor. Templates with the same weekday and zone may not overlap (409); across zones, generation skips overlapping windows. Working hours can't cross midnight (use two templates; `24:00` is allowed as the end).
+- **Job failures:** each doctor is a separate transaction. One failure doesn't stop the others, but the job fails at the end so it reaches the dead letters and Sentry. Deactivated doctors are skipped; unverified doctors get slots, hidden from the public (D5).
+- **Rescheduling:** the patient only, and only a `SCHEDULED` booking; an unpaid one can be cancelled and booked again. A refusal is `409 RESCHEDULE_NOT_ALLOWED` with `errors.reason` = `NOT_SCHEDULED`, `TOO_LATE`, `LIMIT_REACHED`, `SAME_SLOT` or `DIFFERENT_DOCTOR`. The new slot is claimed by the same code as a new booking, including taking over a lapsed unpaid one. The fee paid stays, even if the doctor's fee changed. `Idempotency-Key` is supported.
+- **Cancelling now re-reads the slot:** a booking can move, so a cancellation checks after locking that the booking is still on the slot it locked, and starts over if not.
+- **By reference:** the same access rules and audit as by id. The reference is matched in any letter case.
+- **Specialties:** a catalogue of 16 names filled by the migration, cached in Redis. A doctor's own specialties stay free text. There is no admin screen for the catalogue; changing it takes a migration.
+- **Search cards:** `nextAvailableSlot` (first open slot from now, or on `availableDate`) comes from one `LATERAL` query. Search results are now cached for at most 60 seconds, and never past the start of a slot they show.
+- **Found on the way (fixed), P10-01:** a doctor deactivated by an administrator stayed in search and could still be booked. Deactivated doctors are now off the public site, and booking one is `409 DOCTOR_UNAVAILABLE`. Existing bookings are left for an administrator to cancel.
+- **Found on the way (fixed), P10-02:** the typecheck never covered `tests/`, because `tsconfig.json` excludes that folder. `npm run typecheck`, which CI runs, now uses `tsconfig.test.json`; the 10 type errors it found in earlier tests are fixed. None hid a failing test.
+- **Not included:** emails or notifications about a reschedule. Booking notifications are Phase 13 (done there: the patient is emailed and both parties get an in-app notice).
 
 ### Phase 11: Consultation delivery
 
@@ -358,6 +458,20 @@ Edge cases: rescheduling to a slot taken by someone else at the same moment (con
 - **Patient history for doctors:** `GET /doctors/me/patients/:patientId/history` returns only consultations **this doctor** has had with this patient (decision D11). Each read is audited.
 
 Edge cases: a token request by a third party → 403; a token for a cancelled consultation → 409; a WebSocket with an expired ticket → closed with code 4401; a message over the size limit; an attachment with a mismatched MIME type; intake submitted after the start → 409.
+
+**As built (Phase 11):**
+
+- **When it is open:** the call, the chat and sending messages follow one rule: a paid (`SCHEDULED`) booking from 10 minutes before its start until its end, or any consultation `IN_PROGRESS`. Otherwise `409 CONSULTATION_NOT_OPEN` with `errors.reason` = `NOT_CONFIRMED`, `TOO_EARLY`, `TOO_LATE`, `ENDED` or `CHAT_ONLY`. Only the patient and the assigned doctor get in; administrators do not. Refusals are audited.
+- **Room tokens** (`POST /consultations/:id/room-token`): LiveKit runs with `room.auto_create: false`, so only the API opens rooms. An audio consultation's token can publish only a microphone. When a consultation ends, the worker job `video.room.close` deletes the room, so a token that is still valid can't re-enter it. LiveKit down: `503`.
+- **LiveKit webhook** (`POST /webhooks/livekit`): signature checked over the raw body; joins and leaves stored once each in `consultation_call_events`.
+- **Automatic start (differs from the plan):** a consultation starts when **both** parties are in the call, not when the doctor joins, because a started consultation can no longer be marked `NO_SHOW`. A chat consultation starts once both have written. The doctor can still start it by hand.
+- **Chat:** `POST /consultations/:id/chat-ticket` gives a ticket that works once, for 30 seconds, and only its hash is stored. The socket is `/ws/consultations/:id?ticket=`. Messages are encrypted at rest and on Redis, numbered without gaps per consultation, and a resend with the same `clientMessageId` stores nothing new. `GET/POST /consultations/:id/messages` is the history (cursors `before`/`after`) and the fallback when a socket is down. The protocol is in `docs/operations.md`, Runbook 9.
+- **Chat limits:** 4,000 characters per message, 32 KB per frame (close code 1009), 60 messages per user per minute, 300 frames per socket per minute, 5 sockets per user per instance. A heartbeat every 30 seconds drops dead sockets and those whose session was revoked or consultation closed.
+- **Attachments:** `POST/GET /consultations/:id/attachments` and `GET .../attachments/:attachmentId/download`. Only the sharer's own finished upload (purpose `consultation-attachment`), at most 20, from payment until the end. A type mismatch is refused when the upload completes (`422 FILE_REJECTED`).
+- **Intake:** `POST/GET /consultations/:id/intake`, once, by the patient, before the start time. Consultations carry `hasIntake`.
+- **Patient history:** `GET /doctors/me/patients/:patientId/history`; a patient the doctor never had is `404`.
+- **`meetingLink`** pointed at a site that does not exist; it is now the consultation's page in the web app (`APP_PUBLIC_URL/consultations/:id`).
+- **Not included:** recordings, read receipts, and any screen for administrators to read chats.
 
 ### Phase 12: Clinical, payments and money
 
@@ -371,6 +485,22 @@ Edge cases: a token request by a third party → 403; a token for a cancelled co
 
 Edge cases: a partial refund that would exceed the amount paid → 400; a duplicate refund request is idempotent; invoice numbers stay unique and gap-free under concurrency; amending after 7 days → 409; another doctor amending → 403.
 
+**As built (Phase 12):**
+
+- **Prescription versions:** a consultation can now have several prescriptions, one per version (`unique (consultationId, version)`, `supersedesId` unique). `POST /prescriptions/:id/amendments` takes the whole new content plus a `reason` (encrypted). Only the issuing doctor, only from the latest version (`409 PRESCRIPTION_SUPERSEDED` otherwise, also for the loser of a race), within 7 days of the **first** version (`409 AMENDMENT_WINDOW_CLOSED`). `GET /prescriptions/consultation/:id` returns the latest as `prescription` and the older ones as `history`. Audit action `PRESCRIPTION_AMENDED`.
+- **Bug found (P12-01):** signatures were checked against the doctor's *current* licence number, so changing it (allowed since Phase 9) turned every earlier prescription into `signatureValid: false`. Each prescription now keeps the `doctorName` and `licenseNumber` it was issued under, and is checked against those.
+- **`GET /prescriptions/my`:** the patient's prescriptions in their latest version, newest first. One that fails its integrity check has `prescription: null` (and is audited) instead of failing the list.
+- **PDF (`GET /prescriptions/:id/pdf`):** made on demand by the API, never stored, `Cache-Control: no-store`; for the patient, the doctor and administrators; refused with `409 PRESCRIPTION_INTEGRITY_FAILURE` if its signature does not hold, so a forged record is never printed. A replaced version is printed with a warning. The QR code (vector, error correction M) leads to `API_PUBLIC_URL/api/v1/prescriptions/verify/:id/:digest`, where the digest is the SHA-256 of the stored signature (the signature itself is never published).
+- **Public check (`GET /prescriptions/verify/:id/:signatureDigest`):** 30 requests a minute per address; an unknown id, a wrong digest and a damaged record all give the same `200 { valid: false }`; a valid one gives the doctor's name, the date, the version and `inForce`. A browser (`Accept: text/html`) gets a small page without scripts.
+- **Formulary:** `GET /medicines?q=&system=&limit=` for doctors and administrators, over 77 seeded medicines (42 Ayurvedic, 35 allopathic). Ranked: the name starts with the text, contains it, a close spelling of the name, then of an ingredient. Prescriptions may still name any medicine.
+- **Payment providers:** `PAYMENT_PROVIDER=mock|razorpay`. The Razorpay adapter creates orders that capture automatically, checks `x-razorpay-signature` over the raw body, reads `payment.captured/failed`, `refund.processed/failed` and `payment.dispute.*`, and refunds with `X-Refund-Idempotency` set to our refund id. `POST /payments/initiate` now returns a `checkout` (`provider`, `orderId`, `keyId`, `amountMinor`) for the provider's checkout; the order is made once and reused. A refund goes through the provider the payment was made with.
+- **Refunds:** a refund is a row first, written in the transaction that decided it, then sent by the worker (`payments.refund`). `POST /admin/payments/:id/refund` needs an `Idempotency-Key`, takes an optional `amount` (default: everything left) and a reason, answers `202`; too much is `400` with `errors.available`. Cancelling a paid booking and a payment that arrives after cancellation open a refund by themselves. A refused refund is never retried by itself (Razorpay advises against it): it is logged and audited, and an administrator asks again. The payment's status follows from its refunds: partly refunded stays `SUCCESS` with `refundedAmount`.
+- **Disputes:** from the provider's webhooks or recorded by an administrator (`/admin/payments/:id/disputes`, `/admin/disputes`). An undecided dispute holds its amount back from refunds; a lost one counts as money returned. One the provider reports can only get a note by hand.
+- **Invoices:** the worker makes one for every successful payment (`payments.invoice`). The number comes from a counter per financial year (April to March, Indian time), incremented in the transaction that inserts the invoice, so a failure leaves no gap. Seller, GSTIN, SAC and GST rate are settings; GST is not split into CGST/SGST/IGST. `GET /payments/consultation/:id/invoice` gives the figures and a 5-minute download link (`409 INVOICE_NOT_READY` for the moment before it is made). **Not included:** credit notes for refunds.
+- **Earnings and payouts:** an append-only ledger. A consultation earns its doctor once it is `COMPLETED` or `NO_SHOW` *and* paid, whichever comes last, less `PLATFORM_FEE_PERCENT`; each refund or lost dispute adds a negative entry at the same fee, also after a payout. `GET /doctors/me/earnings` (`status=PENDING|SETTLED`), `/me/earnings/summary`, `/me/payouts`. Administrators see `/admin/payouts/balances` and record each bank transfer with `POST /admin/payouts`: the amount must equal what is owed (`409 PAYOUT_MISMATCH`), the bank reference is unique.
+- **Payment history:** `GET /payments/my` (patient) and `GET /admin/payments` (by patient, doctor, status, time), with refunds and invoice numbers. The dashboard revenue is what was paid less what went back.
+- **The sweep:** a worker job every 5 minutes (`payments.sweep`) sends refunds and makes invoices whose own job was lost, and asks the provider about refunds still unanswered after a day.
+
 ### Phase 13: Engagement and admin insight
 
 - **Ratings and reviews:** one review per **COMPLETED** consultation, by its patient, editable for 7 days. `Doctor.rating` and `totalReviews` are recalculated in the same transaction (with an advisory lock per doctor). Admins can moderate (hide plus reason). Public review listings show the patient's first name and last initial only.
@@ -378,6 +508,26 @@ Edge cases: a partial refund that would exceed the amount paid → 400; a duplic
 - **Admin insight:** revenue and bookings time series (`GET /admin/analytics/timeseries?from&to&interval=day|week|month`, computed with `date_trunc`, timezone-aware), audit-log export as streamed CSV with date-range and outcome filters, plus a doctor earnings dashboard.
 
 Edge cases: reviewing a consultation that isn't completed → 409; a second review → 409; a reminder for a consultation cancelled after the job was queued → the job is a no-op; a CSV export of 100k rows streams without loading everything into memory (memory-bound test); time-series empty buckets are zero-filled.
+
+**As built (Phase 13):**
+
+- **Reviews:** `POST /consultations/:id/review` (the consultation's patient, only when `COMPLETED`: `409 REVIEW_NOT_ALLOWED`; once: `409 REVIEW_EXISTS`, also for the loser of a race), `PATCH /reviews/:id` (the author, for 7 days: `409 REVIEW_EDIT_WINDOW_CLOSED`; not once hidden: `409 REVIEW_HIDDEN`; someone else's is a 404), `GET /reviews/mine`, and the public `GET /doctors/:id/reviews` (newest first; first name and last initial, no patient id; an unverified doctor's are a 404 like the profile). Ratings 1–5; comments up to 2000 characters, line breaks kept, other control characters refused.
+- **The rating:** `Doctor.rating` is now the average of the visible reviews (2 places) and `NULL` until the first one; `totalReviews` counts the visible ones. Every create, edit, hide and show recounts in the same transaction, after a transaction-scoped advisory lock per doctor, so concurrent reviews can't leave a stale average (tested with 8 at once). Under that lock a second review of the same consultation is found before the insert, so the ordinary `409 REVIEW_EXISTS` never logs a database error; the unique index stays the guarantee for a writer that skips the lock (tested). A check constraint keeps `rating` null exactly when there are no reviews. Search's `rating_desc` puts unrated doctors last.
+- **Audit finding fixed:** every doctor showed a 5.00 rating they never earned (the column default), and the seed claimed 128, 94 and 210 reviews that did not exist. The migration clears them; the seed now writes one real review.
+- **Moderation:** `GET /admin/reviews?hidden=&doctorId=&rating=`, `POST /admin/reviews/:id/hide` (reason required) and `/unhide`. A hidden review keeps its text, leaves the rating and the public list, and its author sees that it was hidden and why. Repeating a hide or show changes nothing and is audited once.
+- **Notifications:** a request that causes one only queues an event (`notifications.dispatch`, one job per event). The worker reads the record as it is then, writes an in-app notification per recipient (unique per user and `dedupeKey`), and queues the email or SMS the recipient wants, at most once (`emailQueuedAt`, `smsQueuedAt`), so retries and the sweep never send twice. Deactivated users get nothing.
+  - Booking confirmed (patient: in-app and email; doctor: in-app "New booking"), on payment or an admin's override.
+  - Payment receipt (patient: in-app and email).
+  - Cancelled (both parties, in-app and email, the patient's mentioning a refund; for a booking never paid, only the patient).
+  - Moved (patient: in-app and email; doctor: in-app).
+  - Reminders 24 hours and 1 hour before the start, to both parties (in-app, email, and SMS to whoever asked for it, without names): delayed jobs. A cancellation or reschedule removes them from the queue, and one that runs anyway sees the booking changed and does nothing. A booking made less than a day ahead gets only the 1-hour one; within the hour, none.
+  - Verification decisions and password changes: an in-app notice besides the existing email.
+- **Preferences:** `GET`/`PATCH /notifications/preferences`: booking, payment and reminder emails (on by default), reminder SMS (off; needs a phone number, else 422) and the time zone that times in messages are written in. In-app notices and security emails can't be turned off.
+- **Inbox:** `GET /notifications?unread=`, `GET /notifications/unread-count`, `POST /notifications/:id/read` (keeps the first read time; someone else's is a 404) and `POST /notifications/read-all`. Notices older than `NOTIFICATION_RETENTION_DAYS` (180) are deleted.
+- **Sweep:** `notifications.sweep` every 10 minutes re-plans the reminders of bookings in the next day (a reminder that is at most 30 minutes late still goes), queues receipts and confirmations for payments of the last day that have none, and deletes old notices in batches.
+- **Admin time series:** `GET /admin/analytics/timeseries?from&to&interval=day|week|month&timeZone`: bookings (made, and of those completed or cancelled), payments, gross, refunded, disputes lost and net revenue per bucket, with totals. Money counts when it moves (paid, refund settled, dispute decided). Buckets are calendar days, weeks from Monday or months of the time zone, zero-filled, correct across daylight saving; at most 366 days, 262 weeks or 120 months per request.
+- **Doctor earnings dashboard:** `GET /doctors/me/earnings/timeseries`, the same buckets over the doctor's ledger: consultations, earned, reversed, net.
+- **Audit export:** `GET /admin/audit-logs/export?from&to&outcome&action&resourceType&actorId` streams CSV (RFC 4180, a formula-looking cell gets a leading apostrophe), 1000 rows per query, paged by `(timestamp, id)` at full precision so rows that share a timestamp are neither repeated nor skipped; at most 366 days; 10 a minute; the export itself is audited (`ADMIN_AUDIT_LOG_EXPORTED`). Tested with 100,000 rows over a real socket: the first bytes arrive before the 25th page is read.
 
 ---
 
@@ -451,6 +601,37 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | Specialty search is case-insensitive and exact on the whole specialty | 6 |
 | New `GET /admin/doctors` and `GET /admin/bookings`; audit logs accept `outcome`, `from` and `to`; dashboard `recentBookings` include the doctor | 6 |
 | Env: `DATABASE_POOL_MIN` removed; `DATABASE_POOL_MAX` now sets the pool (do not put `connection_limit` in `DATABASE_URL`); new `DEFAULT_TIMEZONE`; every Redis key is under `REDIS_KEY_PREFIX` | 6 |
+| `/metrics` needs `Authorization: Bearer $METRICS_TOKEN` when `METRICS_TOKEN` is set (and is `404` in production without it); its `route` label is the pattern or `UNMATCHED` | 7 |
+| Swagger UI and `/docs/json` are off in production unless `ENABLE_API_DOCS=true` | 7 |
+| Unknown URLs (`404`) and `/metrics` count against the rate limit | 7 |
+| `docs/api/openapi.json` uses named components (`$ref`) and relative servers; regenerate with `npm run openapi:generate` | 7 |
+| New files API: `POST /files/uploads` → POST the file to storage with the returned form (`fields` first, the file last as `file`) → `POST /files/:id/complete`; `GET /files/:id`, `GET /files/:id/download` (signed link, 5 min). New codes `UPLOAD_INCOMPLETE` (409), `FILE_REJECTED` (422), `FILE_NOT_AVAILABLE` (409) | 8 |
+| Unpaid-booking expiry and idempotency purging run in the job worker (`node dist/worker.js`), not the API: deploy at least one worker | 8 |
+| New required env vars `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`; new optional `JOB_*`, `SMTP_*`, `MAIL_FROM`, `SMS_*`, `S3_*`, `FILE_*`, `SENTRY_*` (see README) | 8 |
+| Admin lists, the dashboard and doctor search read in one snapshot: `meta.total` always matches the page it came with | 8 |
+| Validation error details use Zod 4 issue codes and messages (e.g. `invalid_format` instead of `invalid_string`); the OpenAPI document marks timestamps `date-time` and no longer has a `PaymentView` component | 9 |
+| Booking needs a verified email: `403 EMAIL_NOT_VERIFIED` until `POST /auth/verify-email`. Sessions and `/auth/me` carry `emailVerified` | 9 |
+| New `/auth/verify-email`, `/auth/verify-email/resend`, `/auth/forgot-password`, `/auth/reset-password`, `/auth/change-password`. The web app needs `/verify-email?token=`, `/reset-password?token=`, `/forgot-password`, `/doctor/verification` and `/doctor/profile` pages | 9 |
+| `PATCH /doctors/:id/verify` removed: use `/doctors/me/verification-requests` and `/admin/verification-requests/:id/approve` or `/reject`, and `/admin/doctors/:id/revoke-verification` | 9 |
+| `licenseNumber` can be changed in `PATCH /doctors/me/profile`; doing so removes the badge | 9 |
+| Profile: `gender` and `bloodGroup` are enums (`FEMALE`, `O_POSITIVE`), `dateOfBirth` is `YYYY-MM-DD`, `emergencyContact` is split into `emergencyContactName` and `emergencyContactPhone` | 9 |
+| `/admin/*` answers 401/403 before validating the request; `mfa/disable` can answer `403 ACCOUNT_LOCKED` | 9 |
+| New env `APP_PUBLIC_URL` (must be https when `NODE_ENV=production`, or start-up fails), `EMAIL_VERIFICATION_TTL_HOURS`, `PASSWORD_RESET_TTL_MIN` | 9 |
+| Search results: each doctor carries `nextAvailableSlot` (`{ id, startTime, endTime }` or `null`) | 10 |
+| Consultations carry `rescheduleCount`; a booking's `slotId` and scheduled times can now change | 10 |
+| New `POST /bookings/:id/reschedule`, `GET /bookings/by-reference/:reference`, `/availability/templates` and `GET /specialties` | 10 |
+| Deactivated doctors: absent from search and slot lists, `404` on their public profile, `409 DOCTOR_UNAVAILABLE` when booking | 10 |
+| New `/consultations/:id/` routes: `room-token`, `chat-ticket`, `messages`, `attachments`, `intake`; the socket `/ws/consultations/:id`; `GET /doctors/me/patients/:patientId/history` | 11 |
+| Consultations carry `hasIntake`; `meetingLink` is now the consultation's page in the web app, which therefore needs a `/consultations/:id` page | 11 |
+| A consultation can move to `IN_PROGRESS` by itself, when both parties are in the call or have written in the chat | 11 |
+| New required env `LIVEKIT_URL`, `LIVEKIT_PUBLIC_URL` (wss in production), `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`; a LiveKit server with `room.auto_create: false` and its webhook set to `/api/v1/webhooks/livekit` | 11 |
+| `payments/initiate` returns `checkout` (open the provider's checkout with it); payment replies carry `refundedAmount` and `paidAt`; a partly refunded payment stays `SUCCESS`, and a refused refund on a cancelled booking leaves it `REFUND_PENDING` | 12 |
+| `GET /prescriptions/consultation/:id` returns `{ prescription, history }`; prescriptions carry `doctorName`, `supersedesId` and `amendmentReason` | 12 |
+| New `GET /prescriptions/my`, `/prescriptions/:id/pdf`, `/prescriptions/verify/:id/:signatureDigest`, `POST /prescriptions/:id/amendments`, `GET /medicines`, `GET /payments/my`, `GET /payments/consultation/:id/invoice`, `/doctors/me/earnings`, `/doctors/me/payouts` and the admin payment, refund, dispute and payout routes. New codes `AMENDMENT_WINDOW_CLOSED`, `PRESCRIPTION_SUPERSEDED`, `PAYMENT_NOT_REFUNDABLE`, `INVOICE_NOT_READY` (409), `PAYOUT_MISMATCH` (409) | 12 |
+| `PAYMENT_PROVIDER=razorpay` with `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`; new `API_PUBLIC_URL` (https in production), `PLATFORM_FEE_PERCENT`, `INVOICE_*` | 12 |
+| A doctor's `rating` is `null` until their first review (was `"5.00"` for everyone) and `totalReviews` counts visible reviews; search's `rating_desc` lists unrated doctors last, and `minRating` leaves them out | 13 |
+| New `POST /consultations/:id/review`, `PATCH /reviews/:id`, `GET /reviews/mine`, `GET /doctors/:id/reviews`, `/notifications` (list, `unread-count`, `:id/read`, `read-all`, `preferences`), `GET /doctors/me/earnings/timeseries`, and for admins `/admin/reviews` (list, hide, unhide), `GET /admin/analytics/timeseries` and `GET /admin/audit-logs/export` (CSV). New codes `REVIEW_NOT_ALLOWED`, `REVIEW_EXISTS`, `REVIEW_EDIT_WINDOW_CLOSED`, `REVIEW_HIDDEN` (409) | 13 |
+| Patients now get booking, receipt, reschedule, cancellation and reminder emails (and reminder SMS if they turn it on); new env `NOTIFICATION_RETENTION_DAYS` | 13 |
 
 ---
 
@@ -471,7 +652,7 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | D11 | Patient history visible to doctors | **Only this doctor's own consultations with the patient** (plan default). |
 | D12 | Prescription amendments | **Issuing doctor only, within 7 days** (plan default). |
 
-**Open item (not blocking until Phase 12):** real Razorpay test-mode keys, and a production SMS provider choice (MSG91 or Twilio). Until then the `mock` payment provider and the dev SMS adapter are used, and the Razorpay integration tests are skipped when the keys are missing (the skip is reported in CI, never silent).
+**Open item:** real Razorpay test-mode keys, and a production SMS provider choice (MSG91 or Twilio). The Razorpay adapter is built and tested against a local server that follows Razorpay's documented behaviour; the test against Razorpay's real test mode runs when `RAZORPAY_KEY_ID` (a `rzp_test_` key) and `RAZORPAY_KEY_SECRET` are set, and is listed as skipped otherwise. SMS still uses the dev adapter.
 
 ---
 

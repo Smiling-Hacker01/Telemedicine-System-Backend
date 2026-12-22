@@ -14,6 +14,7 @@ export default defineConfig({
     environment: 'node',
     env: { ...testEnv, NODE_ENV: 'test' },
     include: ['tests/**/*.test.ts', 'src/**/*.spec.ts'],
+    setupFiles: ['tests/setup/job-queue.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
@@ -28,13 +29,15 @@ export default defineConfig({
         '.github/**',
         'scripts/**',
         'src/server.ts',
+        'src/worker.ts',
         'src/shared/types/**',
       ],
       thresholds: {
-        lines: 75,
-        functions: 70,
-        branches: 65,
-        statements: 75,
+        // Plan Section 6 quality bar (raised in Phase 8).
+        lines: 85,
+        functions: 85,
+        branches: 80,
+        statements: 85,
       },
     },
     testTimeout: 20000,

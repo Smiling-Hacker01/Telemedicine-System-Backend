@@ -1,7 +1,12 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { authService, AuthService, RequestContext } from "./auth.service.js";
+import { identityService, IdentityService } from "./identity.service.js";
 import type {
+  ChangePasswordInput,
   DisableMfaInput,
+  ForgotPasswordInput,
+  ResetPasswordInput,
+  VerifyEmailInput,
   LoginUserInput,
   LogoutInput,
   MfaLoginInput,
@@ -21,7 +26,87 @@ function contextOf(request: FastifyRequest): RequestContext {
 }
 
 export class AuthController {
-  constructor(private service: AuthService = authService) {}
+  constructor(
+    private service: AuthService = authService,
+    private identity: IdentityService = identityService,
+  ) {}
+
+  verifyEmail = async (
+    request: FastifyRequest<{ Body: VerifyEmailInput }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await this.identity.verifyEmail(
+      request.body.token,
+      contextOf(request),
+    );
+    return reply.status(200).send({
+      success: true,
+      message: "Email address verified",
+      data: result,
+      correlationId: request.correlationId,
+    });
+  };
+
+  resendVerification = async (request: FastifyRequest, reply: FastifyReply) => {
+    const result = await this.identity.resendVerification(
+      request.user!.userId,
+      contextOf(request),
+    );
+    return reply.status(202).send({
+      success: true,
+      message: result.sent
+        ? "A new verification link is on its way"
+        : "We could not send the email right now. Please try again shortly.",
+      data: result,
+      correlationId: request.correlationId,
+    });
+  };
+
+  forgotPassword = async (
+    request: FastifyRequest<{ Body: ForgotPasswordInput }>,
+    reply: FastifyReply,
+  ) => {
+    await this.identity.forgotPassword(request.body.email, contextOf(request));
+    // The same answer whether or not the account exists.
+    return reply.status(202).send({
+      success: true,
+      message:
+        "If an account exists for this address, we have emailed a link to reset the password.",
+      data: {},
+      correlationId: request.correlationId,
+    });
+  };
+
+  resetPassword = async (
+    request: FastifyRequest<{ Body: ResetPasswordInput }>,
+    reply: FastifyReply,
+  ) => {
+    await this.identity.resetPassword(request.body, contextOf(request));
+    return reply.status(200).send({
+      success: true,
+      message: "Password updated. Sign in with your new password.",
+      data: {},
+      correlationId: request.correlationId,
+    });
+  };
+
+  changePassword = async (
+    request: FastifyRequest<{ Body: ChangePasswordInput }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await this.identity.changePassword(
+      request.user!.userId,
+      request.body,
+      request.user!.mfaVerified,
+      contextOf(request),
+    );
+    return reply.status(200).send({
+      success: true,
+      message: "Password changed. Other devices were signed out.",
+      data: result,
+      correlationId: request.correlationId,
+    });
+  };
 
   register = async (
     request: FastifyRequest<{ Body: RegisterUserInput }>,

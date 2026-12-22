@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AuditOutcome, ConsultationStatus } from "@prisma/client";
+import { AuditOutcome, ConsultationStatus, UserRole } from "@prisma/client";
 import {
   isoDateTime,
   pagination,
@@ -58,6 +58,35 @@ export const adminBookingsQuerySchema = z
   })
   .superRefine(fromNotAfterTo);
 
+/** Users for account management (Phase 9). */
+export const adminUsersQuerySchema = z.object({
+  ...pagination(100, 20),
+  /** Matches email, first or last name (case-insensitive). */
+  q: text(1, 100).optional(),
+  role: z.nativeEnum(UserRole).optional(),
+  active: queryBoolean.optional(),
+  locked: queryBoolean.optional(),
+  emailVerified: queryBoolean.optional(),
+});
+
+/** Every account action records why it was taken. */
+export const adminUserActionSchema = z
+  .object({ reason: text(10, 500) })
+  .strict();
+
+/** Resetting someone's MFA needs a fresh code from the admin's own app. */
+export const adminResetMfaSchema = z
+  .object({
+    reason: text(10, 500),
+    totpToken: z
+      .string()
+      .regex(/^\d{6}$/, "TOTP token must be exactly 6 digits"),
+  })
+  .strict();
+
 export type AuditQueryInput = z.infer<typeof auditQuerySchema>;
 export type AdminDoctorsQueryInput = z.infer<typeof adminDoctorsQuerySchema>;
 export type AdminBookingsQueryInput = z.infer<typeof adminBookingsQuerySchema>;
+export type AdminUsersQueryInput = z.infer<typeof adminUsersQuerySchema>;
+export type AdminUserActionInput = z.infer<typeof adminUserActionSchema>;
+export type AdminResetMfaInput = z.infer<typeof adminResetMfaSchema>;

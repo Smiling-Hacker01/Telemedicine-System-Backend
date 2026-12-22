@@ -93,3 +93,17 @@ export function zonedDayBounds(
     end: zonedTimeToUtc(date, 24 * 60, tz),
   };
 }
+
+/** The calendar date (`YYYY-MM-DD`) the clock in `tz` shows at `instant`. */
+export function zonedDate(instant: Date, tz: string): string {
+  return new Date(instant.getTime() + timeZoneOffsetMs(instant, tz))
+    .toISOString()
+    .slice(0, 10);
+}
+
+/** `date` moved by `days` calendar days (no time zone involved). */
+export function addDays(date: string, days: number): string {
+  return new Date(Date.parse(`${date}T00:00:00.000Z`) + days * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}

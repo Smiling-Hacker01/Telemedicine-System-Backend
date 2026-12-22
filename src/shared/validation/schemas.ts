@@ -135,9 +135,7 @@ export const timeZone = (label = "timezone") =>
 /** Either a calendar date (`YYYY-MM-DD`) or an ISO-8601 date-time with offset. */
 export const isoDateOrDateTime = (label = "date") =>
   z.union([isoDate(label), isoDateTime(label)], {
-    errorMap: () => ({
-      message: `${label} must be YYYY-MM-DD or an ISO-8601 date-time`,
-    }),
+    error: `${label} must be YYYY-MM-DD or an ISO-8601 date-time`,
   });
 
 /** True when the value is a date without a time part. */

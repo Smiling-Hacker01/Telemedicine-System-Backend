@@ -5,6 +5,7 @@ import { bookingsController } from "./bookings.controller.js";
 import {
   authenticateToken,
   requireRoles,
+  requireVerifiedEmail,
 } from "../../shared/middleware/auth.middleware.js";
 import { idempotencyMiddleware } from "../../shared/middleware/idempotency.middleware.js";
 import { z } from "zod";
@@ -12,12 +13,15 @@ import { idParams } from "../../shared/validation/schemas.js";
 import { paginated, success } from "../../shared/http/response-schemas.js";
 import { consultationSchema } from "../consultations/consultations.dto.js";
 import {
+  bookingReferenceParams,
   cancelBookingSchema,
   createBookingSchema,
   queryBookingsSchema,
+  rescheduleBookingSchema,
   type CancelBookingInput,
   type CreateBookingInput,
   type QueryBookingsInput,
+  type RescheduleBookingInput,
 } from "./bookings.schemas.js";
 
 const tags = ["Bookings"];
@@ -40,6 +44,8 @@ export async function bookingsRoutes(fastify: FastifyInstance) {
       preHandler: [
         authenticateToken,
         requireRoles([UserRole.PATIENT]),
+        // Phase 9: unverified accounts may sign in but not book.
+        requireVerifiedEmail,
         idempotencyMiddleware,
       ],
     },
@@ -75,6 +81,39 @@ export async function bookingsRoutes(fastify: FastifyInstance) {
       preHandler: [authenticateToken],
     },
     bookingsController.getBookingById,
+  );
+
+  // Look a booking up by the reference the patient was given (Phase 10).
+  app.get<{ Params: { reference: string } }>(
+    "/by-reference/:reference",
+    {
+      schema: {
+        tags,
+        params: bookingReferenceParams,
+        response: { 200: consultationResponse },
+      },
+      preHandler: [authenticateToken],
+    },
+    bookingsController.getBookingByReference,
+  );
+
+  // Move a confirmed booking to another slot of the same doctor (Phase 10).
+  app.post<{ Params: { id: string }; Body: RescheduleBookingInput }>(
+    "/:id/reschedule",
+    {
+      schema: {
+        tags,
+        params: idParams,
+        body: rescheduleBookingSchema,
+        response: { 200: consultationResponse },
+      },
+      preHandler: [
+        authenticateToken,
+        requireRoles([UserRole.PATIENT]),
+        idempotencyMiddleware,
+      ],
+    },
+    bookingsController.rescheduleBooking,
   );
 
   // Cancel booking

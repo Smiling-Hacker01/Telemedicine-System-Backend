@@ -18,17 +18,39 @@ function isDecimalLike(v: unknown): v is { toFixed(dp: number): string } {
   );
 }
 
-/** A timestamp: a `Date` or an ISO string in, an ISO string out. */
-export const dateTime = z.preprocess(
-  (v) => (v instanceof Date ? v.toISOString() : v),
+/**
+ * Response fields are written with Zod 4 codecs: the serializer *encodes*
+ * what a handler returns (the codec's output side) into JSON (its input
+ * side). One-way transforms cannot be encoded, so every conversion here is a
+ * codec. The JSON side is what the API document shows.
+ */
+
+const decimalLike = z.custom<{ toFixed(dp: number): string }>(isDecimalLike);
+
+/** A timestamp: a `Date` or an ISO string from the handler, an ISO string out. */
+export const dateTime = z.codec(z.string(), z.union([z.date(), z.string()]), {
+  decode: (s) => s,
+  encode: (v) => (v instanceof Date ? v.toISOString() : v),
+});
+
+/** A calendar date (a `@db.Date` column): `YYYY-MM-DD` out, no time or zone. */
+export const calendarDate = z.codec(
   z.string(),
+  z.union([z.date(), z.string()]),
+  {
+    decode: (s) => s,
+    encode: (v) => (v instanceof Date ? v.toISOString().slice(0, 10) : v),
+  },
 );
 
 /** Money and other fixed-point values: always a string with 2 decimals. */
-export const decimalString = z.preprocess(
-  (v) =>
-    isDecimalLike(v) ? v.toFixed(2) : typeof v === "number" ? v.toFixed(2) : v,
+export const decimalString = z.codec(
   z.string(),
+  z.union([decimalLike, z.number(), z.string()]),
+  {
+    decode: (s) => s,
+    encode: (v) => (typeof v === "string" ? v : v.toFixed(2)),
+  },
 );
 
 export const paginationMeta = z.object({

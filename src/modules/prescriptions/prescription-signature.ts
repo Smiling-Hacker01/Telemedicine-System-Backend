@@ -49,6 +49,14 @@ export function signPrescription(
 }
 
 /**
+ * What may be printed and put in a URL: proves one has seen the prescription
+ * without giving away the signature itself.
+ */
+export function signatureDigest(signature: string): string {
+  return crypto.createHash("sha256").update(signature).digest("hex");
+}
+
+/**
  * Constant-time check of a stored signature. Unknown or retired schemes and
  * malformed signatures are reported as invalid, never thrown.
  */

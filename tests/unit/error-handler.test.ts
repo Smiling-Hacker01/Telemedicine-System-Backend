@@ -78,7 +78,7 @@ describe("mapErrorToProblem", () => {
     expect(problem.status).toBe(400);
     expect(problem.errorCode).toBe("REQUEST_VALIDATION_FAILED");
     expect(problem.errors).toEqual([
-      expect.objectContaining({ path: "email", code: "invalid_string" }),
+      expect.objectContaining({ path: "email", code: "invalid_format" }),
     ]);
   });
 
