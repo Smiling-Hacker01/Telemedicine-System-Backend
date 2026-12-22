@@ -25,7 +25,6 @@ import {
 import {
   expireUnpaidBookings,
   runBookingMaintenance,
-  startBookingMaintenance,
 } from "../../src/modules/bookings/booking-maintenance.js";
 import { consultationLifecycle } from "../../src/modules/consultations/consultation-lifecycle.service.js";
 import {
@@ -105,7 +104,13 @@ describe("Phase 3 — booking integrity", () => {
       expect(res.statusCode).toBe(201);
       const c = res.json().data.consultation;
       expect(c.status).toBe("PENDING_PAYMENT");
-      expect(c.activeSlotId).toBe(slot.id);
+      // activeSlotId is internal; the API does not expose it (Phase 5 DTO).
+      expect(c).not.toHaveProperty("activeSlotId");
+      expect(
+        (await prisma.consultation.findUniqueOrThrow({ where: { id: c.id } }))
+          .activeSlotId,
+      ).toBe(slot.id);
+      expect(c.payment).toMatchObject({ status: "INITIATED" });
       const due = new Date(c.paymentDueAt).getTime();
       expect(due).toBeGreaterThanOrEqual(before + 15 * 60_000 - 1000);
       expect(due).toBeLessThanOrEqual(Date.now() + 15 * 60_000 + 1000);
@@ -310,7 +315,10 @@ describe("Phase 3 — booking integrity", () => {
       const c = res.json().data.consultation;
       expect(c.status).toBe("CANCELLED");
       expect(c.cancelledBy).toBe(patient.id);
-      expect(c.activeSlotId).toBeNull();
+      expect(
+        (await prisma.consultation.findUniqueOrThrow({ where: { id: c.id } }))
+          .activeSlotId,
+      ).toBeNull();
       expect(
         (await prisma.payment.findUniqueOrThrow({ where: { id: payment.id } }))
           .status,
@@ -556,14 +564,6 @@ describe("Phase 3 — booking integrity", () => {
         ).status,
       ).toBe(ConsultationStatus.CANCELLED);
     });
-
-    it("the scheduler is a no-op at interval 0 and stops cleanly", async () => {
-      const stopNoop = startBookingMaintenance(0);
-      await stopNoop();
-      const stop = startBookingMaintenance(1);
-      await new Promise((r) => setTimeout(r, 1200));
-      await stop();
-    });
   });
 
   describe("status endpoint", () => {
@@ -626,12 +626,10 @@ describe("Phase 3 — booking integrity", () => {
       expect(start.json().data.consultation.actualStartTime).not.toBeNull();
       const done = await patchStatus(doctorUser, consultation.id, {
         status: "COMPLETED",
-        notes: "Follow up in two weeks",
       });
       expect(done.statusCode).toBe(200);
       expect(done.json().data.consultation).toMatchObject({
         status: "COMPLETED",
-        notes: "Follow up in two weeks",
       });
       expect(done.json().data.consultation.actualEndTime).not.toBeNull();
     });
@@ -864,7 +862,7 @@ describe("Phase 3 — booking integrity", () => {
             method: "GET",
             url: `/api/v1/availability/?doctorId=${doctorId}`,
           })
-        ).json().data.slots as Array<{ id: string }>;
+        ).json().data as Array<{ id: string }>;
       expect((await list(verified.doctor.id)).map((s) => s.id)).toContain(
         verified.slot.id,
       );

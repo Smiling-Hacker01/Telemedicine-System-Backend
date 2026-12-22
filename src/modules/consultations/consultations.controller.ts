@@ -3,7 +3,16 @@ import {
   consultationsService,
   ConsultationsService,
 } from "./consultations.service.js";
-import type { UpdateConsultationStatusInput } from "./consultations.schemas.js";
+import { requestMeta } from "../../shared/http/request-meta.js";
+import { toConsultationDto } from "./consultations.dto.js";
+import type {
+  UpdateConsultationNotesInput,
+  UpdateConsultationStatusInput,
+} from "./consultations.schemas.js";
+
+function viewer(request: FastifyRequest) {
+  return { userId: request.user!.userId, role: request.user!.role };
+}
 
 export class ConsultationsController {
   constructor(private service: ConsultationsService = consultationsService) {}
@@ -18,22 +27,37 @@ export class ConsultationsController {
     const input = request.body;
     const updated = await this.service.updateStatus(
       request.params.id,
-      {
-        userId: request.user!.userId,
-        role: request.user!.role,
-      },
+      viewer(request),
       input,
-      {
-        ipAddress: request.ip,
-        userAgent: request.headers["user-agent"],
-        correlationId: request.correlationId,
-      },
+      requestMeta(request),
     );
 
     return reply.status(200).send({
       success: true,
       message: `Consultation status transitioned to ${input.status}`,
-      data: { consultation: updated },
+      data: { consultation: toConsultationDto(updated) },
+      correlationId: request.correlationId,
+    });
+  };
+
+  updateNotes = async (
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body: UpdateConsultationNotesInput;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    const updated = await this.service.updateClinicalNotes(
+      request.params.id,
+      viewer(request),
+      request.body,
+      requestMeta(request),
+    );
+
+    return reply.status(200).send({
+      success: true,
+      message: "Clinical notes saved",
+      data: { consultation: toConsultationDto(updated) },
       correlationId: request.correlationId,
     });
   };
@@ -42,14 +66,15 @@ export class ConsultationsController {
     request: FastifyRequest<{ Params: { id: string } }>,
     reply: FastifyReply,
   ) => {
-    const consultation = await this.service.getConsultation(request.params.id, {
-      userId: request.user!.userId,
-      role: request.user!.role,
-    });
+    const consultation = await this.service.getConsultation(
+      request.params.id,
+      viewer(request),
+      requestMeta(request),
+    );
 
     return reply.status(200).send({
       success: true,
-      data: { consultation },
+      data: { consultation: toConsultationDto(consultation) },
       correlationId: request.correlationId,
     });
   };

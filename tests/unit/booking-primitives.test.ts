@@ -193,6 +193,7 @@ describe("AvailabilityService.bulkWindows", () => {
     endHour: 11,
     slotDurationMinutes: 30,
     bufferMinutes: 10,
+    timezone: "UTC",
   };
 
   it("lays out back-to-back windows with buffers that fit before endHour", () => {

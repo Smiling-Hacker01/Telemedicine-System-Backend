@@ -13,17 +13,30 @@ import { correlationIdMiddleware } from "../shared/middleware/correlation-id.mid
 import {
   serializerCompiler,
   validatorCompiler,
-  jsonSchemaTransform,
+  createJsonSchemaTransform,
+  createJsonSchemaTransformObject,
 } from "fastify-type-provider-zod";
 import { errorHandler, notFoundHandler } from "./error-handler.js";
 import { registerRoutes } from "./register-routes.js";
-import { httpRequestDurationHistogram } from "../infrastructure/observability/metrics.js";
+import {
+  httpRequestDurationHistogram,
+  routeLabel,
+} from "../infrastructure/observability/metrics.js";
+import {
+  apiSchemaRegistry,
+  pruneUnusedComponents,
+  zodToJsonConfig,
+} from "./api-components.js";
 import { idempotencyOnSend } from "../shared/middleware/idempotency.middleware.js";
 
 /** One registered route, recorded for introspection (tests, docs tooling). */
 export interface RouteTableEntry {
   method: string;
   url: string;
+  /** Status codes with a declared response schema (Phase 5: every API route). */
+  responseSchemas: string[];
+  /** Request parts with a declared schema: params, querystring, body, headers. */
+  requestSchemas: string[];
 }
 
 declare module "fastify" {
@@ -34,7 +47,6 @@ declare module "fastify" {
 
 export async function createApp(): Promise<FastifyInstance> {
   const app = fastify({
-    disableRequestLogging: env.NODE_ENV === "test",
     trustProxy: true,
     // Router-level failures (over-long or malformed path params) bypass the
     // error handler by default; route them through it so they are RFC 7807 too.
@@ -51,7 +63,17 @@ export async function createApp(): Promise<FastifyInstance> {
     const methods = Array.isArray(route.method) ? route.method : [route.method];
     for (const method of methods) {
       if (method === "HEAD" || method === "OPTIONS") continue;
-      routeTable.push({ method, url: route.url });
+      const schema = (route.schema ?? {}) as Record<string, unknown>;
+      routeTable.push({
+        method,
+        url: route.url,
+        responseSchemas: Object.keys(
+          (schema.response as object | undefined) ?? {},
+        ),
+        requestSchemas: ["params", "querystring", "body", "headers"].filter(
+          (part) => schema[part] !== undefined,
+        ),
+      });
     }
   });
 
@@ -79,7 +101,8 @@ export async function createApp(): Promise<FastifyInstance> {
         // @ts-expect-error hrtime diff
         const diff = process.hrtime(request.startTime);
         const durationSeconds = diff[0] + diff[1] / 1e9;
-        const route = request.routeOptions?.url || request.url;
+        // The route pattern, never the raw URL (bounded cardinality, QA-48).
+        const route = routeLabel(request);
 
         httpRequestDurationHistogram.observe(
           {
@@ -118,12 +141,24 @@ export async function createApp(): Promise<FastifyInstance> {
   await app.register(rateLimit, {
     max: env.RATE_LIMIT_MAX_PER_MINUTE,
     timeWindow: "1 minute",
-    allowList: ["/healthz", "/readyz", "/metrics"],
+    allowList: ["/healthz", "/readyz"],
   });
 
   // 6. OpenAPI & Swagger Documentation (generated from the Zod route schemas)
+  // The document is always built (scripts/generate-openapi.ts reads it);
+  // only serving it is configurable. Shared DTOs become named components.
   await app.register(swagger, {
-    transform: jsonSchemaTransform,
+    transform: createJsonSchemaTransform({
+      schemaRegistry: apiSchemaRegistry,
+      zodToJsonConfig,
+    }),
+    transformObject: (input) =>
+      pruneUnusedComponents(
+        createJsonSchemaTransformObject({
+          schemaRegistry: apiSchemaRegistry,
+          zodToJsonConfig,
+        })(input),
+      ),
     openapi: {
       info: {
         title: "Amrutam Telemedicine Backend API",
@@ -135,12 +170,8 @@ export async function createApp(): Promise<FastifyInstance> {
           email: "engineering@amrutam.co.in",
         },
       },
-      servers: [
-        {
-          url: `http://localhost:${env.PORT}`,
-          description: "Local development server",
-        },
-      ],
+      // Relative, so the committed document does not depend on PORT.
+      servers: [{ url: "/", description: "This server" }],
       components: {
         securitySchemes: {
           bearerAuth: {
@@ -155,18 +186,23 @@ export async function createApp(): Promise<FastifyInstance> {
     },
   });
 
-  await app.register(swaggerUi, {
-    routePrefix: "/docs",
-    uiConfig: {
-      docExpansion: "list",
-      deepLinking: true,
-    },
-    staticCSP: true,
-  });
+  // Swagger UI and /docs/json: on by default except in production (QA-48).
+  if (env.ENABLE_API_DOCS ?? env.NODE_ENV !== "production") {
+    await app.register(swaggerUi, {
+      routePrefix: "/docs",
+      uiConfig: {
+        docExpansion: "list",
+        deepLinking: true,
+      },
+      staticCSP: true,
+    });
+  }
 
   // 7. Centralized Error Handler
   app.setErrorHandler(errorHandler);
-  app.setNotFoundHandler(notFoundHandler);
+  // Unknown URLs count against the rate limit too (the plugin skips the
+  // not-found handler by default, which would leave 404 floods unlimited).
+  app.setNotFoundHandler({ preHandler: app.rateLimit() }, notFoundHandler);
 
   // 8. Register Application Routes
   await registerRoutes(app);

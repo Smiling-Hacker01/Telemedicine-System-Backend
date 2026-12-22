@@ -1,5 +1,4 @@
 import { getRedisClient } from "../../config/redis.js";
-import { env } from "../../config/environment.js";
 import { logger } from "../../config/logger.js";
 import { ServiceUnavailableError } from "../../shared/errors/app-error.js";
 import { MFA_TICKET_LIFETIME_SEC } from "../../shared/security/tokens.js";
@@ -16,10 +15,8 @@ import { MFA_TICKET_LIFETIME_SEC } from "../../shared/security/tokens.js";
  */
 export const MAX_MFA_FAILURES_PER_TICKET = 5;
 
-const failKey = (ticketId: string) =>
-  `${env.REDIS_KEY_PREFIX}mfa:ticket:${ticketId}:failures`;
-const usedKey = (ticketId: string) =>
-  `${env.REDIS_KEY_PREFIX}mfa:ticket:${ticketId}:used`;
+const failKey = (ticketId: string) => `mfa:ticket:${ticketId}:failures`;
+const usedKey = (ticketId: string) => `mfa:ticket:${ticketId}:used`;
 
 async function withRedis<T>(op: () => Promise<T>): Promise<T> {
   try {

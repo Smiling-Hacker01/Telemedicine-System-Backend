@@ -6,6 +6,7 @@ import { AppError } from "../shared/errors/app-error.js";
 import type { ApiErrorResponse } from "../shared/types/api.types.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/environment.js";
+import { captureError } from "../infrastructure/observability/sentry.js";
 
 const ERROR_TYPE_BASE = "https://api.amrutam.co.in/errors/";
 
@@ -274,6 +275,12 @@ export function errorHandler(
       { err: error, correlationId, method: request.method, url: request.url },
       "Unhandled server error",
     );
+    captureError(error, {
+      correlationId,
+      method: request.method,
+      route: request.routeOptions.url,
+      userId: request.user?.userId,
+    });
   } else {
     logger.warn(
       {
