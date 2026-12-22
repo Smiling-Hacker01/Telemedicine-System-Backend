@@ -33,16 +33,16 @@ function localDate(dayOffset: number, tz: string): string {
 const prisma = new PrismaClient();
 
 async function main() {
-  console.log("Seeding Amrutam Telemedicine database...");
+  console.log("Seeding Divish Telemedicine database...");
 
-  const passwordHash = await bcrypt.hash("AmrutamSecure2026!", 10);
+  const passwordHash = await bcrypt.hash("DivishSecure2026!", 10);
 
   // 1. Admin Account
   const admin = await prisma.user.upsert({
-    where: { email: "admin@amrutam.co.in" },
+    where: { email: "admin@divish.local" },
     update: {},
     create: {
-      email: "admin@amrutam.co.in",
+      email: "admin@divish.local",
       passwordHash,
       // Seeded accounts are ready to use (Phase 9 email verification).
       isEmailVerified: true,
@@ -62,7 +62,7 @@ async function main() {
   // 2. Verified Doctors
   const doctorsData = [
     {
-      email: "dr.sharma@amrutam.co.in",
+      email: "dr.sharma@divish.local",
       firstName: "Dr. Vaidya",
       lastName: "Sharma",
       licenseNumber: "AYUR-DL-2015-8841",
@@ -72,7 +72,7 @@ async function main() {
       bio: "Senior Ayurvedic physician specializing in holistic gut microbiome restoration, chronic acidity, and classical Panchakarma detoxification protocols.",
     },
     {
-      email: "dr.ananya@amrutam.co.in",
+      email: "dr.ananya@divish.local",
       firstName: "Dr. Ananya",
       lastName: "Iyer",
       licenseNumber: "AYUR-KA-2018-9120",
@@ -82,7 +82,7 @@ async function main() {
       bio: "Specialist in Ayurvedic skin therapies, hormonal balance, lifestyle counseling, and chronic eczema management.",
     },
     {
-      email: "dr.rajesh@amrutam.co.in",
+      email: "dr.rajesh@divish.local",
       firstName: "Dr. Rajesh",
       lastName: "Mehta",
       licenseNumber: "AYUR-MH-2012-6502",
@@ -302,7 +302,7 @@ async function seedDemoConsultation(
       "Agni Mandya (Sluggish Digestive Fire) with secondary Pitta aggravation";
     const medicationsList = [
       {
-        name: "Amrutam Kuntal Care Herbal Malt",
+        name: "Herbal Hair Care Malt",
         dosage: "1 tablespoon",
         frequency: "Twice daily with lukewarm water",
         durationDays: 30,

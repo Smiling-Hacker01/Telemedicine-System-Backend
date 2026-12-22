@@ -415,7 +415,7 @@ describe("email delivery (Mailpit)", () => {
     mailer.close();
     expect(count).toBe(1);
     expect(message.Subject).toBe("Reset your password");
-    expect(message.From.Address).toBe("no-reply@amrutam.local");
+    expect(message.From.Address).toBe("no-reply@divish.local");
     expect(message.Text).toContain("https://app.example/reset?t=abc");
     expect(message.HTML).toContain("Reset password");
   });

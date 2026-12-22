@@ -10,7 +10,7 @@ describe("Test environment isolation", () => {
     void Prisma; // force the Prisma client module to load first, like real tests do
     const { env } = await import("../../src/config/environment.js");
     expect(env.NODE_ENV).toBe("test");
-    expect(new URL(env.DATABASE_URL).pathname).toBe("/amrutam_test");
+    expect(new URL(env.DATABASE_URL).pathname).toBe("/divish_test");
     expect(env.LOG_LEVEL).toBe("silent");
   });
 });

@@ -41,7 +41,7 @@ describe("HTTP error contract", () => {
     expect(res.statusCode).toBe(400);
     const body = res.json();
     expect(body).toMatchObject({
-      type: "https://api.amrutam.co.in/errors/request-validation-failed",
+      type: "https://api.divish.local/errors/request-validation-failed",
       title: "ValidationError",
       status: 400,
       errorCode: "REQUEST_VALIDATION_FAILED",
@@ -286,7 +286,7 @@ describe("HTTP error contract", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `  Mixed.${tag}@Test.Amrutam.Local `,
+        email: `  Mixed.${tag}@Test.Divish.Local `,
         password: "SecurePass123!",
         firstName: " Ann ",
         lastName: "Lee",
@@ -294,14 +294,14 @@ describe("HTTP error contract", () => {
     });
     expect(reg.statusCode).toBe(201);
     data.trackUser(reg.json().data.user.id);
-    expect(reg.json().data.user.email).toBe(`mixed.${tag}@test.amrutam.local`);
+    expect(reg.json().data.user.email).toBe(`mixed.${tag}@test.divish.local`);
     expect(reg.json().data.user.firstName).toBe("Ann");
 
     const login = await app.inject({
       method: "POST",
       url: "/api/v1/auth/login",
       payload: {
-        email: `MIXED.${tag}@TEST.AMRUTAM.LOCAL`,
+        email: `MIXED.${tag}@TEST.DIVISH.LOCAL`,
         password: "SecurePass123!",
       },
     });

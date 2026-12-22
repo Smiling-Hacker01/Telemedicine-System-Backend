@@ -84,7 +84,7 @@ describe("Phase 1 — error handling & validation", () => {
   });
 
   it("QA-29: a phone number longer than 20 characters returns 400", async () => {
-    const email = `phone.${uniqueTag()}@test.amrutam.local`;
+    const email = `phone.${uniqueTag()}@test.divish.local`;
     const res = await app.inject({
       method: "POST",
       url: "/api/v1/auth/register",
@@ -173,7 +173,7 @@ describe("Phase 1 — error handling & validation", () => {
   });
 
   it("QA-45a: a password longer than 72 bytes (bcrypt limit) is rejected with 400", async () => {
-    const email = `longpw.${uniqueTag()}@test.amrutam.local`;
+    const email = `longpw.${uniqueTag()}@test.divish.local`;
     const res = await app.inject({
       method: "POST",
       url: "/api/v1/auth/register",
@@ -219,7 +219,7 @@ describe("Phase 1 — error handling & validation", () => {
   });
 
   it("QA-45c: surrounding whitespace in an email is trimmed, not rejected", async () => {
-    const email = `trim.${uniqueTag()}@test.amrutam.local`;
+    const email = `trim.${uniqueTag()}@test.divish.local`;
     const res = await app.inject({
       method: "POST",
       url: "/api/v1/auth/register",

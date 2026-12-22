@@ -1,12 +1,12 @@
 {
   "openapi": "3.0.3",
   "info": {
-    "title": "Amrutam Telemedicine Backend API",
-    "description": "Production-grade RESTful API specification for Amrutam Telemedicine System covering authentication, doctor profiles, atomic booking, consultation lifecycle, encrypted prescriptions, and payment reconciliation.",
+    "title": "Divish Telemedicine Backend API",
+    "description": "Production-grade RESTful API specification for Divish Telemedicine System covering authentication, doctor profiles, atomic booking, consultation lifecycle, encrypted prescriptions, and payment reconciliation.",
     "version": "1.0.0",
     "contact": {
-      "name": "Amrutam Engineering Team",
-      "email": "engineering@amrutam.co.in"
+      "name": "Divish Telemedicine Engineering Team",
+      "email": "engineering@divish.local"
     }
   },
   "components": {

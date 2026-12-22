@@ -39,7 +39,7 @@ describe("Phase 7 — observability, docs & tooling", () => {
       headers: { authorization: `Bearer ${env.METRICS_TOKEN}` },
     });
     expect(metrics.statusCode).toBe(200);
-    expect(metrics.body).toContain("amrutam_http_request_duration_seconds");
+    expect(metrics.body).toContain("divish_http_request_duration_seconds");
     expect(metrics.body).not.toContain(junk);
   });
 
@@ -51,7 +51,7 @@ describe("Phase 7 — observability, docs & tooling", () => {
   it("QA-47b: the seed script can run twice on the same database", async () => {
     // Runs against a throwaway database so the shared test DB is untouched.
     const url = new URL(env.DATABASE_URL);
-    const scratchDb = `amrutam_seedcheck_${uniqueTag()}`;
+    const scratchDb = `divish_seedcheck_${uniqueTag()}`;
     const adminUrl = new URL(url);
     adminUrl.pathname = "/postgres";
     const scratchUrl = new URL(url);

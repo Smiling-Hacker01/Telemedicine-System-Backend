@@ -35,10 +35,10 @@ describe("Auth rate limits", () => {
     const ip = "10.13.0.1";
     for (let i = 0; i < LIMIT; i++) {
       expect(
-        (await loginFrom(ip, `nobody${i}@test.amrutam.local`)).statusCode,
+        (await loginFrom(ip, `nobody${i}@test.divish.local`)).statusCode,
       ).toBe(401);
     }
-    const res = await loginFrom(ip, "another@test.amrutam.local");
+    const res = await loginFrom(ip, "another@test.divish.local");
     expect(res.statusCode).toBe(429);
     expect(res.json()).toMatchObject({
       status: 429,
@@ -48,12 +48,12 @@ describe("Auth rate limits", () => {
 
     // Another IP is unaffected.
     expect(
-      (await loginFrom("10.13.0.2", "another@test.amrutam.local")).statusCode,
+      (await loginFrom("10.13.0.2", "another@test.divish.local")).statusCode,
     ).toBe(401);
   });
 
   it("limits each target email across different IPs", async () => {
-    const email = "target.account@test.amrutam.local";
+    const email = "target.account@test.divish.local";
     for (let i = 0; i < LIMIT; i++) {
       expect((await loginFrom(`10.13.1.${i + 1}`, email)).statusCode).toBe(401);
     }
@@ -66,15 +66,15 @@ describe("Auth rate limits", () => {
   it("treats email case and surrounding spaces as the same account", async () => {
     const ips = ["10.13.2.1", "10.13.2.2", "10.13.2.3", "10.13.2.4"];
     const variants = [
-      "Case.Test@test.amrutam.local",
-      " case.test@TEST.amrutam.local",
-      "CASE.TEST@test.amrutam.local ",
+      "Case.Test@test.divish.local",
+      " case.test@TEST.divish.local",
+      "CASE.TEST@test.divish.local ",
     ];
     for (let i = 0; i < LIMIT; i++) {
       expect((await loginFrom(ips[i]!, variants[i]!)).statusCode).toBe(401);
     }
     expect(
-      (await loginFrom(ips[3]!, "case.test@test.amrutam.local")).statusCode,
+      (await loginFrom(ips[3]!, "case.test@test.divish.local")).statusCode,
     ).toBe(429);
   });
 

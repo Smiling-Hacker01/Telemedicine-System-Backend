@@ -35,8 +35,8 @@ describe("access tokens", () => {
     const decoded = jwt.decode(signAccessToken(claims)) as jwt.JwtPayload;
     expect(decoded).toMatchObject({
       typ: "access",
-      aud: "amrutam-api",
-      iss: "amrutam-auth",
+      aud: "divish-api",
+      iss: "divish-auth",
       sub: claims.userId,
       ver: 3,
     });
@@ -72,8 +72,8 @@ describe("access tokens", () => {
       env.JWT_ACCESS_SECRET,
       {
         subject: claims.userId,
-        audience: "amrutam-api",
-        issuer: "amrutam-auth",
+        audience: "divish-api",
+        issuer: "divish-auth",
         expiresIn: 60,
       },
     );

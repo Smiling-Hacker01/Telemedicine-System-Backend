@@ -1,6 +1,6 @@
-# Amrutam Telemedicine Backend — Architecture & System Design Document
+# Divish Telemedicine Backend — Architecture & System Design Document
 
-**Author:** Amrutam Engineering Architecture Team  
+**Author:** Divish Telemedicine Engineering Architecture Team  
 **System Target:** 100,000 daily consultations | p95 Read < 200ms | p95 Write < 500ms | 99.95% Availability  
 **Version:** 1.0.0 (Production Grade)
 
@@ -8,7 +8,7 @@
 
 ## 1. Executive Summary & Architectural Overview
 
-The Amrutam Telemedicine Backend is a high-throughput, security-first healthcare platform engineered to support over 100,000 daily patient consultations across India and globally. The system orchestrates end-to-end patient care: discovery of verified Ayurvedic doctors, non-overlapping availability slot management, race-condition-safe atomic booking, consultation lifecycle management, AES-256-GCM encrypted electronic medical records (prescriptions/PHI), and idempotent webhook payment reconciliation.
+The Divish Telemedicine Backend is a high-throughput, security-first healthcare platform engineered to support over 100,000 daily patient consultations across India and globally. The system orchestrates end-to-end patient care: discovery of verified Ayurvedic doctors, non-overlapping availability slot management, race-condition-safe atomic booking, consultation lifecycle management, AES-256-GCM encrypted electronic medical records (prescriptions/PHI), and idempotent webhook payment reconciliation.
 
 Built on **Node.js 22 LTS, TypeScript (strict mode), Fastify v5, PostgreSQL 16, and Redis 7**, the architecture guarantees sub-millisecond in-memory caching, pessimistic row-level locking for zero double-booking, and continuous audit trails for regulatory compliance (DISHA, HIPAA, and GDPR alignment).
 
@@ -279,7 +279,7 @@ To sustain 100,000 consultations daily (36.5 million consultations and audit rec
 
 | Component | Mechanism | Concurrency Guarantee | Invalidation Rule |
 | :--- | :--- | :--- | :--- |
-| **Doctor Profiles** | Redis Key-Value (`amrutam:doc:<id>`) | Read-through with 300s TTL | Immediate cache eviction on `PATCH /api/v1/doctors/me/profile`. |
+| **Doctor Profiles** | Redis Key-Value (`divish:doc:<id>`) | Read-through with 300s TTL | Immediate cache eviction on `PATCH /api/v1/doctors/me/profile`. |
 | **Search Queries** | Redis Key-Value with hashed query parameters | 60s TTL for hot queries | TTL expiration; read replicas for dynamic long-tail queries. |
 | **Slot Reservation** | PostgreSQL Row-Level Lock (`SELECT ... FOR UPDATE`) | Mutual exclusion at DB engine level | Row status transitioned to `BOOKED` within ACID transaction boundary. |
 | **Idempotency** | PostgreSQL `idempotency_records` + Redis lock | Atomicity across network retries | 24-hour expiration timestamp. |
@@ -294,7 +294,7 @@ To sustain 100,000 consultations daily (36.5 million consultations and audit rec
   - Payment reconciliation follows an asynchronous Event-Driven State Pattern:
     1. Patient initiates booking -> consultation created in `PENDING_PAYMENT` state.
     2. Payment Gateway collects funds asynchronously.
-    3. Payment Gateway calls webhook with HMAC signature (`x-amrutam-signature`).
+    3. Payment Gateway calls webhook with HMAC signature (`x-divish-signature`).
     4. Webhook handler verifies signature, checks event deduplication, and within an ACID transaction updates `payment.status = SUCCESS` and `consultation.status = SCHEDULED`.
     5. If payment fails or expires, a background reaper frees the held slot back to `AVAILABLE`.
 

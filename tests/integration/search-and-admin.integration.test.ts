@@ -20,7 +20,7 @@ describe("Doctor Search & Admin Analytics Integration", () => {
     // 1. Create Admin
     const adminUser = await prisma.user.create({
       data: {
-        email: `admin.${Date.now()}@amrutam.co.in`,
+        email: `admin.${Date.now()}@divish.local`,
         passwordHash: "dummy",
         role: UserRole.ADMIN,
         profile: { create: { firstName: "Super", lastName: "Admin" } },
@@ -36,7 +36,7 @@ describe("Doctor Search & Admin Analytics Integration", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `search.doc.${Date.now()}@amrutam.co.in`,
+        email: `search.doc.${Date.now()}@divish.local`,
         password: "Password123!",
         role: UserRole.DOCTOR,
         firstName: "Vaidya",

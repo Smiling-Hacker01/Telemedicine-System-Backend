@@ -1,4 +1,4 @@
-# Amrutam Telemedicine Backend (Production Grade)
+# Divish Telemedicine Backend (Production Grade)
 
 [![CI / CD Pipeline](https://img.shields.io/badge/CI%2FCD-Passing-brightgreen?logo=githubactions&logoColor=white)](#12-cicd-pipeline--github-branch-protection)
 [![Node.js Version](https://img.shields.io/badge/node-v22.16%2B-brightgreen.svg)](https://nodejs.org/)
@@ -9,7 +9,7 @@
 [![Coverage](https://img.shields.io/badge/coverage-76%25-green.svg)](https://vitest.dev/)
 [![License: ISC](https://img.shields.io/badge/License-ISC-yellow.svg)](https://opensource.org/licenses/ISC)
 
-> **Production-grade backend engineering for Amrutam's Telemedicine System** engineered to support **100,000 daily consultations**, sub-200ms read latency, sub-500ms write latency, zero double-booking via PostgreSQL row-level locks, and AES-256-GCM encryption for Protected Health Information (PHI).
+> **Production-grade backend engineering for the Divish Telemedicine system** engineered to support **100,000 daily consultations**, sub-200ms read latency, sub-500ms write latency, zero double-booking via PostgreSQL row-level locks, and AES-256-GCM encryption for Protected Health Information (PHI).
 
 ---
 
@@ -101,7 +101,7 @@ graph TD
 
 ### Step 1: Clone and Install Dependencies
 ```bash
-git clone https://github.com/amrutam/health-system.git
+git clone https://github.com/Smiling-Hacker01/Telemedicine-System-Backend.git
 cd health-system
 npm install
 ```
@@ -111,18 +111,18 @@ Isolated containers run on non-conflicting dedicated host ports:
 
 | Service | Container | Host port(s) | Used for |
 | :--- | :--- | :--- | :--- |
-| PostgreSQL 16 | `amrutam_postgres` | `5434` | data |
-| Redis 7 | `amrutam_redis` | `6380` | cache, rate limits, job queue (BullMQ), dev SMS outbox |
-| Mailpit | `amrutam_mailpit` | `1026` (SMTP), `8026` (web UI) | every email sent in development lands here: http://localhost:8026 |
-| SeaweedFS (S3 API) | `amrutam_s3` | `9002` | file uploads; credentials in `docker/seaweedfs/s3.json` (development only) |
-| LiveKit | `amrutam_livekit` | `7880` (API, signalling), `7881`, `7882/udp` (media) | video and audio calls; its webhooks expect the API on port 3000 |
+| PostgreSQL 16 | `divish_postgres` | `5434` | data |
+| Redis 7 | `divish_redis` | `6380` | cache, rate limits, job queue (BullMQ), dev SMS outbox |
+| Mailpit | `divish_mailpit` | `1026` (SMTP), `8026` (web UI) | every email sent in development lands here: http://localhost:8026 |
+| SeaweedFS (S3 API) | `divish_s3` | `9002` | file uploads; credentials in `docker/seaweedfs/s3.json` (development only) |
+| LiveKit | `divish_livekit` | `7880` (API, signalling), `7881`, `7882/udp` (media) | video and audio calls; its webhooks expect the API on port 3000 |
 
 ```bash
 docker compose up -d postgres redis mailpit s3 livekit
 ```
 Verify container health:
 ```bash
-docker ps --filter "name=amrutam"
+docker ps --filter "name=divish"
 ```
 
 ### Step 3: Configure Environment Variables
@@ -162,10 +162,10 @@ The application will start with the following endpoints:
 | :--- | :--- | :--- |
 | `NODE_ENV` | Application environment | `development` / `production` / `test` |
 | `PORT` | HTTP server port | `3000` |
-| `DATABASE_URL` | PostgreSQL connection string | `postgresql://amrutam_user:amrutam_secure_pass@localhost:5434/amrutam_telemedicine?schema=public` |
+| `DATABASE_URL` | PostgreSQL connection string | `postgresql://divish_user:divish_secure_pass@localhost:5434/divish_telemedicine?schema=public` |
 | `DATABASE_POOL_MAX` | Prisma connection pool size, set as `connection_limit` on `DATABASE_URL` (don't put it in the URL yourself) | `50` (1–500) |
 | `REDIS_URL` | Redis connection URL | `redis://localhost:6380` |
-| `REDIS_KEY_PREFIX` | Prefix for every Redis key (ioredis `keyPrefix`) | `amrutam:` |
+| `REDIS_KEY_PREFIX` | Prefix for every Redis key (ioredis `keyPrefix`) | `divish:` |
 | `CACHE_DEFAULT_TTL_SEC` | Search-result cache TTL (at most 60 s for availability-day searches) | `300` |
 | `DEFAULT_TIMEZONE` | IANA zone for local dates and hours when a request names none (`tz`, bulk `timezone`) | `Asia/Kolkata` |
 | `JWT_ACCESS_SECRET` | 256-bit secret for signing access tokens | Min 32 characters |
@@ -178,18 +178,18 @@ The application will start with the following endpoints:
 | `DATA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key (64 hex characters) | `0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef` |
 | `PRESCRIPTION_SIGNING_KEY` | HMAC-SHA256 key for prescription signatures (v2). Start-up fails if it, or any other secret, equals another secret | Min 32 characters |
 | `MFA_ENCRYPTION_KEY` | 256-bit AES-256-GCM key for TOTP secrets | `fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210` (must differ from `DATA_ENCRYPTION_KEY`) |
-| `PAYMENT_WEBHOOK_SECRET` | HMAC secret for payment webhooks (`x-amrutam-signature: t=<unix>,v1=<hex>` over `t.` + raw body) | Min 32 characters |
+| `PAYMENT_WEBHOOK_SECRET` | HMAC secret for payment webhooks (`x-divish-signature: t=<unix>,v1=<hex>` over `t.` + raw body) | Min 32 characters |
 | `PAYMENT_WEBHOOK_TOLERANCE_SEC` | Maximum age (either direction) of a webhook timestamp | `300` |
 | `METRICS_TOKEN` | Bearer token Prometheus sends to `/metrics` (min 32 chars, distinct from other secrets). Unset: open in development, disabled in production | none |
 | `ENABLE_API_DOCS` | Serve Swagger UI and `/docs/json` | `true` outside production, `false` in production |
 | `JOB_CONCURRENCY` / `JOB_MAX_ATTEMPTS` | Jobs one worker runs at once / attempts before a job is dead-lettered (retries back off 5 s, 10 s, 20 s, ...) | `5` / `5` |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASSWORD` | Outgoing mail server (auth only when user and password are both set) | `localhost` / `1025` (`1026` for the compose Mailpit) / `false` |
-| `MAIL_FROM` | Sender of every email | `Amrutam <no-reply@amrutam.local>` |
+| `MAIL_FROM` | Sender of every email | `Divish Telemedicine <no-reply@divish.local>` |
 | `APP_PUBLIC_URL` | Web app that links in emails open; must be https in production | `http://localhost:3000` |
 | `EMAIL_VERIFICATION_TTL_HOURS` / `PASSWORD_RESET_TTL_MIN` | Lifetime of the emailed links | `24` / `30` |
 | `SMS_PROVIDER` / `SMS_RATE_LIMIT_PER_HOUR` | SMS adapter (`dev` writes to the Redis list `sms:outbox`) / messages per number per hour | `dev` / `5` |
 | `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` | S3 API endpoint (omit for AWS) / endpoint clients reach, used to sign upload and download URLs when it differs (e.g. inside Docker) | `http://localhost:9002` / none |
-| `S3_REGION` / `S3_BUCKET` / `S3_FORCE_PATH_STYLE` | Bucket location and addressing (path style for SeaweedFS/MinIO) | `ap-south-1` / `amrutam-files` / `false` |
+| `S3_REGION` / `S3_BUCKET` / `S3_FORCE_PATH_STYLE` | Bucket location and addressing (path style for SeaweedFS/MinIO) | `ap-south-1` / `divish-files` / `false` |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Storage credentials (required) | none |
 | `FILE_UPLOAD_URL_TTL_SEC` / `FILE_DOWNLOAD_URL_TTL_SEC` | Lifetime of a presigned upload form / download link | `300` / `300` |
 | `FILE_PENDING_TTL_MIN` | How long an upload may stay unfinished before cleanup deletes it | `60` |
@@ -200,7 +200,7 @@ The application will start with the following endpoints:
 | `RAZORPAY_KEY_ID` / `RAZORPAY_KEY_SECRET` / `RAZORPAY_WEBHOOK_SECRET` | Razorpay keys and webhook secret (required with `razorpay`); the webhook URL is `/api/v1/payments/webhook` | none |
 | `API_PUBLIC_URL` | This API as phones reach it, for the QR code on prescriptions (https in production) | `http://localhost:3000` |
 | `PLATFORM_FEE_PERCENT` | The platform's share of each consultation | `20` |
-| `INVOICE_SELLER_NAME` / `INVOICE_SELLER_ADDRESS` / `INVOICE_GSTIN` / `INVOICE_SAC_CODE` / `INVOICE_GST_PERCENT` | What invoices show; a GST rate above 0 needs a GSTIN | `Amrutam` / none / none / `999312` / `0` |
+| `INVOICE_SELLER_NAME` / `INVOICE_SELLER_ADDRESS` / `INVOICE_GSTIN` / `INVOICE_SAC_CODE` / `INVOICE_GST_PERCENT` | What invoices show; a GST rate above 0 needs a GSTIN | `Divish Telemedicine` / none / none / `999312` / `0` |
 | `NOTIFICATION_RETENTION_DAYS` | In-app notifications are deleted after this many days (30-3650) | `180` |
 
 ---
@@ -227,11 +227,11 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 
 **Upgrading data written before Phase 5:** after `npm run db:migrate:deploy`, run `npx tsx scripts/migrations/encrypt-consultation-notes.ts` once to encrypt existing consultation notes. It is idempotent and safe to re-run; exit code 2 means some rows changed during the run (run it again). Prescriptions issued before Phase 5 keep their old signature and read as `signatureValid: false`.
 
-### Seeded Demo Accounts (Password for all: `AmrutamSecure2026!`)
-- **System Administrator**: `admin@amrutam.co.in`
-- **Senior Ayurvedic Doctor**: `dr.sharma@amrutam.co.in` (Fee: ₹750)
-- **Ayurvedic Dermatologist**: `dr.ananya@amrutam.co.in` (Fee: ₹600)
-- **Ayurvedic Orthopedics**: `dr.rajesh@amrutam.co.in` (Fee: ₹850)
+### Seeded Demo Accounts (Password for all: `DivishSecure2026!`)
+- **System Administrator**: `admin@divish.local`
+- **Senior Ayurvedic Doctor**: `dr.sharma@divish.local` (Fee: ₹750)
+- **Ayurvedic Dermatologist**: `dr.ananya@divish.local` (Fee: ₹600)
+- **Ayurvedic Orthopedics**: `dr.rajesh@divish.local` (Fee: ₹850)
 - **Demo Patients**: `rahul.verma@example.com`, `sneha.patel@example.com`
 
 ---
@@ -336,7 +336,7 @@ TARGET SLA VERIFICATION:
 
 - **Liveness Probe**: `GET /healthz` (200 OK when HTTP server is responsive).
 - **Readiness Probe**: `GET /readyz` (Verifies PostgreSQL and Redis health; returns 503 if degraded).
-- **Prometheus Metrics**: `GET /metrics` with `Authorization: Bearer $METRICS_TOKEN` (`amrutam_http_request_duration_seconds` labelled by route pattern, `amrutam_consultation_bookings_total`, `amrutam_prescriptions_issued_total`, `amrutam_payment_transactions_total`). With no token configured it is open in development and disabled (404) in production.
+- **Prometheus Metrics**: `GET /metrics` with `Authorization: Bearer $METRICS_TOKEN` (`divish_http_request_duration_seconds` labelled by route pattern, `divish_consultation_bookings_total`, `divish_prescriptions_issued_total`, `divish_payment_transactions_total`). With no token configured it is open in development and disabled (404) in production.
 
 See [docs/operations.md](docs/operations.md) for Prometheus queries and SRE incident runbooks.
 
@@ -363,5 +363,6 @@ All assignment deliverables are fully implemented and documented:
 4. [CI/CD Pipeline & Branch Protection Specification](docs/ci-cd-branch-protection.md)
 5. [5-Minute Video Demonstration Plan & Script](docs/demo-script.md)
 6. [OpenAPI 3.0 JSON Specification](docs/api/openapi.json) (generated from the route schemas; shared DTOs are named components)
-7. [High-Load Benchmark Script](scripts/load-benchmark.ts)
-8. [Database Seed Script](prisma/seed.ts)
+7. [Parking Lot: features deliberately not built yet](docs/parking-lot.md)
+8. [High-Load Benchmark Script](scripts/load-benchmark.ts)
+9. [Database Seed Script](prisma/seed.ts)

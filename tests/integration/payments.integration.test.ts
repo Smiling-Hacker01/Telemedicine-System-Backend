@@ -102,23 +102,23 @@ describe("Phase 4 — payments", () => {
       const now = Math.floor(Date.now() / 1000);
       const variants: Array<Record<string, string>> = [
         { "content-type": "application/json" },
-        { ...good.headers, "x-amrutam-signature": "deadbeef" },
-        { ...good.headers, "x-amrutam-signature": `t=${now},v1=xyz` },
+        { ...good.headers, "x-divish-signature": "deadbeef" },
+        { ...good.headers, "x-divish-signature": `t=${now},v1=xyz` },
         {
           ...good.headers,
-          "x-amrutam-signature": webhookSignature(good.payload, {
+          "x-divish-signature": webhookSignature(good.payload, {
             secret: "x".repeat(40),
           }),
         },
         {
           ...good.headers,
-          "x-amrutam-signature": webhookSignature(good.payload, {
+          "x-divish-signature": webhookSignature(good.payload, {
             timestamp: now - env.PAYMENT_WEBHOOK_TOLERANCE_SEC - 5,
           }),
         },
         {
           ...good.headers,
-          "x-amrutam-signature": webhookSignature(good.payload, {
+          "x-divish-signature": webhookSignature(good.payload, {
             timestamp: now + env.PAYMENT_WEBHOOK_TOLERANCE_SEC + 5,
           }),
         },
@@ -161,7 +161,7 @@ describe("Phase 4 — payments", () => {
         payload: good.payload,
         headers: {
           ...good.headers,
-          "x-amrutam-signature": `t=${t},${old},${current}`,
+          "x-divish-signature": `t=${t},${old},${current}`,
         },
       });
       expect(res.json().status).toBe("PAYMENT_SUCCESS");
@@ -183,7 +183,7 @@ describe("Phase 4 — payments", () => {
         payload: raw,
         headers: {
           "content-type": contentType,
-          "x-amrutam-signature": webhookSignature(raw),
+          "x-divish-signature": webhookSignature(raw),
         },
       });
       const notJson = await send(signRaw("{not json"));

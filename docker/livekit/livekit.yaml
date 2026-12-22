@@ -10,9 +10,9 @@ room:
   # be re-entered with a token that is still valid.
   auto_create: false
 keys:
-  amrutam_lk_dev: amrutam_livekit_dev_secret_change_me_32
+  divish_lk_dev: divish_livekit_dev_secret_change_me_32
 webhook:
-  api_key: amrutam_lk_dev
+  api_key: divish_lk_dev
   urls:
     - http://host.docker.internal:3000/api/v1/webhooks/livekit
     - http://app:3000/api/v1/webhooks/livekit

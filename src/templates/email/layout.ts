@@ -33,9 +33,9 @@ export function layout(title: string, bodyHtml: string): string {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f4ef;padding:24px 0;">
 <tr><td align="center">
 <table role="presentation" width="560" cellpadding="0" cellspacing="0" style="background:#ffffff;border-radius:8px;padding:32px;">
-<tr><td style="font-size:20px;font-weight:bold;color:#3d5a2a;padding-bottom:16px;">Amrutam</td></tr>
+<tr><td style="font-size:20px;font-weight:bold;color:#3d5a2a;padding-bottom:16px;">Divish Telemedicine</td></tr>
 <tr><td style="font-size:15px;line-height:1.6;">${bodyHtml}</td></tr>
-<tr><td style="font-size:12px;color:#777777;padding-top:24px;">You received this email because of activity on your Amrutam account. If this wasn't you, you can ignore it.</td></tr>
+<tr><td style="font-size:12px;color:#777777;padding-top:24px;">You received this email because of activity on your Divish Telemedicine account. If this wasn't you, you can ignore it.</td></tr>
 </table>
 </td></tr>
 </table>

@@ -131,7 +131,7 @@ describe("Phase 4 — payments & webhook", () => {
       url: "/api/v1/payments/webhook",
       headers: {
         "content-type": "application/json",
-        "x-amrutam-signature": webhookSignature(raw),
+        "x-divish-signature": webhookSignature(raw),
       },
       payload: raw,
     });

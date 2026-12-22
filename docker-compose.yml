@@ -1,22 +1,22 @@
 # Settings shared by the API (app) and the background worker.
 x-backend-env: &backend-env
   NODE_ENV: production
-  DATABASE_URL: postgresql://amrutam_user:amrutam_secure_pass@postgres:5432/amrutam_telemedicine?schema=public
+  DATABASE_URL: postgresql://divish_user:divish_secure_pass@postgres:5432/divish_telemedicine?schema=public
   REDIS_URL: redis://redis:6379
-  JWT_ACCESS_SECRET: prod_access_secret_min_32_characters_amrutam_telemed
-  JWT_MFA_SECRET: prod_mfa_ticket_secret_min_32_characters_amrutam_telemed
+  JWT_ACCESS_SECRET: prod_access_secret_min_32_characters_divish_telemed
+  JWT_MFA_SECRET: prod_mfa_ticket_secret_min_32_characters_divish_telemed
   DATA_ENCRYPTION_KEY: 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-  PRESCRIPTION_SIGNING_KEY: prescription_signing_key_32_characters_amrutam_dev
+  PRESCRIPTION_SIGNING_KEY: prescription_signing_key_32_characters_divish_dev
   MFA_ENCRYPTION_KEY: fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210
-  PAYMENT_WEBHOOK_SECRET: whsec_production_secret_32_characters_amrutam
+  PAYMENT_WEBHOOK_SECRET: whsec_production_secret_32_characters_divish
   # Prometheus sends "Authorization: Bearer <token>"; unset disables /metrics in production.
-  METRICS_TOKEN: metrics_scrape_token_32_characters_amrutam_local
+  METRICS_TOKEN: metrics_scrape_token_32_characters_divish_local
   # Swagger UI is off in production unless enabled.
   ENABLE_API_DOCS: "false"
   # Email (Mailpit locally; a real SMTP relay in production)
   SMTP_HOST: mailpit
   SMTP_PORT: 1025
-  MAIL_FROM: "Amrutam <no-reply@amrutam.local>"
+  MAIL_FROM: "Divish Telemedicine <no-reply@divish.local>"
   # The web app that email links open (https is required in production mode)
   APP_PUBLIC_URL: https://localhost:3443
   API_PUBLIC_URL: https://localhost:3443
@@ -24,43 +24,43 @@ x-backend-env: &backend-env
   S3_ENDPOINT: http://s3:8333
   S3_PUBLIC_ENDPOINT: http://localhost:9002
   S3_FORCE_PATH_STYLE: "true"
-  S3_BUCKET: amrutam-files
-  S3_ACCESS_KEY_ID: amrutam_s3_dev
-  S3_SECRET_ACCESS_KEY: amrutam_s3_dev_secret_change_me
+  S3_BUCKET: divish-files
+  S3_ACCESS_KEY_ID: divish_s3_dev
+  S3_SECRET_ACCESS_KEY: divish_s3_dev_secret_change_me
   # Video and audio calls (LiveKit locally; LiveKit Cloud or your own server in production)
   LIVEKIT_URL: http://livekit:7880
   LIVEKIT_PUBLIC_URL: ws://localhost:7880
-  LIVEKIT_API_KEY: amrutam_lk_dev
-  LIVEKIT_API_SECRET: amrutam_livekit_dev_secret_change_me_32
+  LIVEKIT_API_KEY: divish_lk_dev
+  LIVEKIT_API_SECRET: divish_livekit_dev_secret_change_me_32
 
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: amrutam_postgres
+    container_name: divish_postgres
     restart: always
     environment:
-      POSTGRES_USER: amrutam_user
-      POSTGRES_PASSWORD: amrutam_secure_pass
-      POSTGRES_DB: amrutam_telemedicine
+      POSTGRES_USER: divish_user
+      POSTGRES_PASSWORD: divish_secure_pass
+      POSTGRES_DB: divish_telemedicine
     ports:
       - "5434:5432"
     volumes:
-      - amrutam_postgres_data:/var/lib/postgresql/data
+      - divish_postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U amrutam_user -d amrutam_telemedicine"]
+      test: ["CMD-SHELL", "pg_isready -U divish_user -d divish_telemedicine"]
       interval: 5s
       timeout: 5s
       retries: 5
 
   redis:
     image: redis:7-alpine
-    container_name: amrutam_redis
+    container_name: divish_redis
     restart: always
     command: ["redis-server", "--appendonly", "yes"]
     ports:
       - "6380:6379"
     volumes:
-      - amrutam_redis_data:/data
+      - divish_redis_data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -70,7 +70,7 @@ services:
   # Local SMTP server that keeps every message (UI at http://localhost:8026).
   mailpit:
     image: axllent/mailpit:v1.27
-    container_name: amrutam_mailpit
+    container_name: divish_mailpit
     restart: always
     ports:
       - "1026:1025"
@@ -81,14 +81,14 @@ services:
   # store through the same settings.
   s3:
     image: chrislusf/seaweedfs:4.58
-    container_name: amrutam_s3
+    container_name: divish_s3
     restart: always
     command:
       ["server", "-dir=/data", "-ip.bind=0.0.0.0", "-s3", "-s3.port=8333", "-s3.config=/etc/seaweedfs/s3.json"]
     ports:
       - "9002:8333"
     volumes:
-      - amrutam_s3_data:/data
+      - divish_s3_data:/data
       - ./docker/seaweedfs/s3.json:/etc/seaweedfs/s3.json:ro
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:8333/healthz || exit 1"]
@@ -99,7 +99,7 @@ services:
   # Video and audio calls (API and signalling on http://localhost:7880).
   livekit:
     image: livekit/livekit-server:v1.9.12
-    container_name: amrutam_livekit
+    container_name: divish_livekit
     restart: always
     command: ["--config", "/etc/livekit.yaml"]
     ports:
@@ -123,7 +123,7 @@ services:
       dockerfile: Dockerfile
       args:
         DATABASE_URL: ${DATABASE_URL}
-    container_name: amrutam_backend
+    container_name: divish_backend
     restart: always
     ports:
       - "3000:3000"
@@ -146,7 +146,7 @@ services:
       dockerfile: Dockerfile
       args:
         DATABASE_URL: ${DATABASE_URL}
-    container_name: amrutam_worker
+    container_name: divish_worker
     restart: always
     command: ["node", "dist/worker.js"]
     environment:
@@ -162,6 +162,6 @@ services:
         condition: service_healthy
 
 volumes:
-  amrutam_postgres_data:
-  amrutam_redis_data:
-  amrutam_s3_data:
+  divish_postgres_data:
+  divish_redis_data:
+  divish_s3_data:

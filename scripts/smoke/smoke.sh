@@ -151,7 +151,7 @@ fi
 # Phase 4 checks: payments and webhook
 if [[ "${SMOKE_PHASE:-0}" -ge 4 ]]; then
   check "webhook without signature is 401" 401 POST /api/v1/payments/webhook '{"event":"payment.succeeded"}'
-  call POST /api/v1/payments/webhook "" '{"event":"x"}' "x-amrutam-signature: t=1,v1=00"
+  call POST /api/v1/payments/webhook "" '{"event":"x"}' "x-divish-signature: t=1,v1=00"
   expect_code "webhook with a bad signature is 401" 401
   check "payment status needs JWT" 401 GET /api/v1/payments/consultation/00000000-0000-4000-8000-000000000000
 
@@ -200,7 +200,7 @@ if [[ "${SMOKE_PHASE:-0}" -ge 5 ]]; then
   fi
 
   # The seeded demo consultation (if this database was seeded by Phase 5+).
-  call POST /api/v1/auth/login "" '{"email":"rahul.verma@example.com","password":"AmrutamSecure2026!"}'
+  call POST /api/v1/auth/login "" '{"email":"rahul.verma@example.com","password":"DivishSecure2026!"}'
   seeded=$(echo "$BODY" | json ".data.tokens?.accessToken")
   if [[ -z "$seeded" ]]; then
     echo "SKIP  seeded prescription: the seed patient cannot log in (not seeded)"
@@ -380,7 +380,7 @@ if [[ "${SMOKE_PHASE:-0}" -ge 9 ]]; then
   expect_code "a second request while one is pending is 409" 409
 
   # The seeded admin enrols in MFA, then reviews.
-  call POST /api/v1/auth/login "" '{"email":"admin@amrutam.co.in","password":"AmrutamSecure2026!"}'
+  call POST /api/v1/auth/login "" '{"email":"admin@divish.local","password":"DivishSecure2026!"}'
   admtok=$(echo "$BODY" | json ".data.tokens?.accessToken")
   if [[ -z "$admtok" ]]; then
     echo "SKIP  admin review: the seed admin is missing or already uses MFA"
@@ -433,7 +433,7 @@ if [[ "${SMOKE_PHASE:-0}" -ge 10 ]]; then
   call GET "/api/v1/search/doctors?limit=1"
   [[ "$(echo "$BODY" | json ".data[0].nextAvailableSlot===undefined")" == "false" ]] && pass "search cards carry nextAvailableSlot" || fail "search card: ${BODY:0:200}"
 
-  call POST /api/v1/auth/login "" '{"email":"dr.sharma@amrutam.co.in","password":"AmrutamSecure2026!"}'
+  call POST /api/v1/auth/login "" '{"email":"dr.sharma@divish.local","password":"DivishSecure2026!"}'
   drtok=$(echo "$BODY" | json ".data.tokens?.accessToken")
   if [[ -z "$drtok" ]]; then
     echo "SKIP  schedule template: the seeded doctor cannot log in"
@@ -523,7 +523,7 @@ if [[ "${SMOKE_PHASE:-0}" -ge 11 ]]; then
   check "an unsigned video webhook is 401" 401 POST /api/v1/webhooks/livekit '{"event":"room_started"}'
   [[ "$(ws_close_code "/ws/consultations/00000000-0000-4000-8000-000000000000?ticket=nope")" == 4401 ]] && pass "a socket without a valid ticket closes with 4401" || fail "ticketless socket"
 
-  call POST /api/v1/auth/login "" '{"email":"dr.sharma@amrutam.co.in","password":"AmrutamSecure2026!"}'
+  call POST /api/v1/auth/login "" '{"email":"dr.sharma@divish.local","password":"DivishSecure2026!"}'
   drtok=$(echo "$BODY" | json ".data.tokens?.accessToken")
   if [[ -z "$drtok" ]]; then
     echo "SKIP  the visit: the seeded doctor cannot log in"
@@ -586,7 +586,7 @@ if [[ "${SMOKE_PHASE:-0}" -ge 12 ]]; then
   call GET "/api/v1/prescriptions/verify/00000000-0000-4000-8000-000000000000/$(printf 'a%.0s' {1..64})"
   [[ "$CODE" == 200 && "$(echo "$BODY" | json ".data.verification.valid")" == false ]] && pass "an unknown prescription does not check out (public)" || fail "verify: $CODE ${BODY:0:160}"
 
-  call POST /api/v1/auth/login "" '{"email":"dr.sharma@amrutam.co.in","password":"AmrutamSecure2026!"}'
+  call POST /api/v1/auth/login "" '{"email":"dr.sharma@divish.local","password":"DivishSecure2026!"}'
   drtok=$(echo "$BODY" | json ".data.tokens?.accessToken")
   if [[ -z "$drtok" ]]; then
     echo "SKIP  paper and money: the seeded doctor cannot log in"
@@ -649,7 +649,7 @@ if [[ "${SMOKE_PHASE:-0}" -ge 13 ]]; then
   call GET "/api/v1/doctors/$sharma/reviews"
   [[ "$CODE" == 200 && "$(echo "$BODY" | json ".data[0].authorName")" =~ ^[A-Za-z]+\ [A-Z]\.$ ]] && pass "public reviews show a first name and an initial" || fail "reviews: $CODE ${BODY:0:160}"
 
-  call POST /api/v1/auth/login "" '{"email":"dr.sharma@amrutam.co.in","password":"AmrutamSecure2026!"}'
+  call POST /api/v1/auth/login "" '{"email":"dr.sharma@divish.local","password":"DivishSecure2026!"}'
   drtok=$(echo "$BODY" | json ".data.tokens?.accessToken")
   if [[ -z "$drtok" ]]; then
     echo "SKIP  notifications and reviews: the seeded doctor cannot log in"
