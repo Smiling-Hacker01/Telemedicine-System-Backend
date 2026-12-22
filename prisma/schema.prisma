@@ -107,6 +107,46 @@ enum VerificationRequestStatus {
   REJECTED
 }
 
+/// Why money goes back to a patient (Phase 12).
+enum RefundCause {
+  /// The booking was cancelled after it was paid.
+  CANCELLATION
+  /// The money arrived after the booking had already ended.
+  LATE_PAYMENT
+  /// An administrator decided it.
+  ADMIN
+}
+
+enum RefundStatus {
+  /// Recorded; sent to the provider once providerRefundId is set.
+  PENDING
+  PROCESSED
+  /// The provider refused it. Never retried by itself: an administrator decides.
+  FAILED
+}
+
+/// A chargeback: the patient's bank takes the money back unless we win.
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  WON
+  LOST
+  /// Ended without a decision (withdrawn); nothing was taken.
+  CLOSED
+}
+
+enum LedgerEntryType {
+  /// The doctor's share of a paid consultation that took place.
+  EARNING
+  /// Takes back a share after a refund or a lost dispute (negative amounts).
+  REVERSAL
+}
+
+enum MedicineSystem {
+  AYURVEDIC
+  ALLOPATHIC
+}
+
 /// Day of a weekly schedule template (Phase 10), in the template's time zone.
 enum Weekday {
   MONDAY
@@ -150,6 +190,8 @@ model User {
   passwordHistory    PasswordHistory[]
   reviewedRequests   DoctorVerificationRequest[] @relation("VerificationReviewer")
   sentMessages       ConsultationMessage[]
+  requestedRefunds   Refund[]
+  recordedPayouts    Payout[]
   sharedAttachments  ConsultationAttachment[]
 
   @@index([email])
@@ -201,6 +243,8 @@ model Doctor {
   prescriptions        Prescription[]              @relation("DoctorPrescriptions")
   verificationRequests DoctorVerificationRequest[]
   scheduleTemplates    ScheduleTemplate[]
+  ledgerEntries        DoctorLedgerEntry[]
+  payouts              Payout[]
 
   @@index([userId])
   @@index([isVerified])
@@ -309,15 +353,17 @@ model Consultation {
   createdAt              DateTime           @default(now()) @db.Timestamptz(6)
   updatedAt              DateTime           @updatedAt @db.Timestamptz(6)
 
-  patient      User                     @relation("PatientConsultations", fields: [patientId], references: [id])
-  doctor       Doctor                   @relation("DoctorConsultations", fields: [doctorId], references: [id])
-  slot         AvailabilitySlot         @relation(fields: [slotId], references: [id])
-  prescription Prescription?
-  payment      Payment?
-  messages     ConsultationMessage[]
-  attachments  ConsultationAttachment[]
-  intake       ConsultationIntake?
-  callEvents   ConsultationCallEvent[]
+  patient       User                     @relation("PatientConsultations", fields: [patientId], references: [id])
+  doctor        Doctor                   @relation("DoctorConsultations", fields: [doctorId], references: [id])
+  slot          AvailabilitySlot         @relation(fields: [slotId], references: [id])
+  /// Every version issued; the highest is the one in force (Phase 12).
+  prescriptions Prescription[]
+  payment       Payment?
+  ledgerEntries DoctorLedgerEntry[]
+  messages      ConsultationMessage[]
+  attachments   ConsultationAttachment[]
+  intake        ConsultationIntake?
+  callEvents    ConsultationCallEvent[]
 
   @@index([patientId, status])
   @@index([doctorId, patientId, scheduledStartTime])
@@ -328,9 +374,11 @@ model Consultation {
   @@map("consultations")
 }
 
+/// One version of a prescription. Rows are never changed: an amendment is a
+/// new row with the next version (Phase 12, decision D12).
 model Prescription {
   id               String   @id @default(uuid()) @db.Uuid
-  consultationId   String   @unique @db.Uuid
+  consultationId   String   @db.Uuid
   doctorId         String   @db.Uuid
   patientId        String   @db.Uuid
   diagnosis        String   @db.Text // Encrypted with AES-256-GCM
@@ -341,16 +389,26 @@ model Prescription {
   /// Signature scheme. Only 2 verifies; older rows read as signatureValid: false.
   signatureVersion Int
   version          Int      @default(1)
+  /// The version this one replaces; at most one version replaces each.
+  supersedesId     String?  @unique @db.Uuid
+  /// Why it was amended. AES-256-GCM ciphertext.
+  amendmentReason  String?  @db.Text
+  /// The doctor's name and licence when it was issued. The signature binds the
+  /// licence, so it must not follow later changes of the doctor's profile.
+  doctorName       String   @db.VarChar(201)
+  licenseNumber    String   @db.VarChar(100)
   isImmutable      Boolean  @default(true)
   createdAt        DateTime @default(now()) @db.Timestamptz(6)
   updatedAt        DateTime @updatedAt @db.Timestamptz(6)
 
-  consultation Consultation @relation(fields: [consultationId], references: [id])
-  doctor       Doctor       @relation("DoctorPrescriptions", fields: [doctorId], references: [id])
-  patient      User         @relation("PatientPrescriptions", fields: [patientId], references: [id])
+  consultation Consultation  @relation(fields: [consultationId], references: [id])
+  doctor       Doctor        @relation("DoctorPrescriptions", fields: [doctorId], references: [id])
+  patient      User          @relation("PatientPrescriptions", fields: [patientId], references: [id])
+  supersedes   Prescription? @relation("PrescriptionVersions", fields: [supersedesId], references: [id])
+  supersededBy Prescription? @relation("PrescriptionVersions")
 
-  @@index([consultationId])
-  @@index([patientId])
+  @@unique([consultationId, version])
+  @@index([patientId, createdAt])
   @@index([doctorId])
   @@map("prescriptions")
 }
@@ -363,14 +421,22 @@ model Payment {
   status            PaymentStatus @default(INITIATED)
   provider          String        @default("mock") @db.VarChar(50)
   transactionId     String?       @unique @db.VarChar(100)
-  providerReference String?       @db.VarChar(100)
+  /// The provider's order: what the patient's checkout pays.
+  providerReference String?       @unique @db.VarChar(100)
   idempotencyKey    String        @unique @db.VarChar(255)
   metadata          Json?
+  /// Money that went back: processed refunds and lost disputes (Phase 12).
+  refundedAmount    Decimal       @default(0) @db.Decimal(10, 2)
+  paidAt            DateTime?     @db.Timestamptz(6)
   createdAt         DateTime      @default(now()) @db.Timestamptz(6)
   updatedAt         DateTime      @updatedAt @db.Timestamptz(6)
 
   consultation  Consultation          @relation(fields: [consultationId], references: [id])
   webhookEvents PaymentWebhookEvent[]
+  refunds       Refund[]
+  disputes      Dispute[]
+  invoice       Invoice?
+  ledgerEntries DoctorLedgerEntry[]
 
   @@index([consultationId])
   @@index([status])
@@ -632,4 +698,165 @@ model ConsultationCallEvent {
 
   @@index([consultationId, roomSid])
   @@map("consultation_call_events")
+}
+
+/// The formulary prescribers pick from (Phase 12). Reference data: rows come
+/// from migrations.
+model Medicine {
+  id          String         @id @default(uuid()) @db.Uuid
+  name        String         @unique @db.VarChar(200)
+  /// The active ingredient, or the classical preparation it is.
+  genericName String?        @db.VarChar(200)
+  system      MedicineSystem
+  /// Tablet, syrup, churna, ...
+  form        String         @db.VarChar(50)
+  strength    String?        @db.VarChar(100)
+  isActive    Boolean        @default(true)
+  /// lower(name + genericName + strength): what the search looks at.
+  searchText  String         @db.VarChar(520)
+  createdAt   DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime       @updatedAt @db.Timestamptz(6)
+
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("medicines")
+}
+
+/// Money going back to a patient (Phase 12). The row is written in the same
+/// transaction as its reason; the worker then sends it to the provider.
+model Refund {
+  id               String       @id @default(uuid()) @db.Uuid
+  paymentId        String       @db.Uuid
+  amount           Decimal      @db.Decimal(10, 2)
+  cause            RefundCause
+  reason           String       @db.VarChar(500)
+  status           RefundStatus @default(PENDING)
+  /// Set once the provider has accepted the request.
+  providerRefundId String?      @unique @db.VarChar(100)
+  failureReason    String?      @db.VarChar(500)
+  requestedById    String?      @db.Uuid
+  /// "<admin id>:<Idempotency-Key>": the same request never refunds twice.
+  idempotencyKey   String?      @unique @db.VarChar(300)
+  settledAt        DateTime?    @db.Timestamptz(6)
+  createdAt        DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime     @updatedAt @db.Timestamptz(6)
+
+  payment     Payment            @relation(fields: [paymentId], references: [id])
+  requestedBy User?              @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+  ledgerEntry DoctorLedgerEntry?
+
+  @@index([paymentId, createdAt])
+  @@index([status, createdAt])
+  @@map("refunds")
+}
+
+model Dispute {
+  id                String        @id @default(uuid()) @db.Uuid
+  paymentId         String        @db.Uuid
+  /// The provider's id; null for one an administrator recorded.
+  providerDisputeId String?       @unique @db.VarChar(100)
+  amount            Decimal       @db.Decimal(10, 2)
+  reason            String        @db.VarChar(500)
+  status            DisputeStatus @default(OPEN)
+  /// Evidence must reach the bank by then.
+  respondBy         DateTime?     @db.Timestamptz(6)
+  /// Latest internal note.
+  note              String?       @db.VarChar(1000)
+  resolvedAt        DateTime?     @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(6)
+
+  payment     Payment            @relation(fields: [paymentId], references: [id])
+  ledgerEntry DoctorLedgerEntry?
+
+  @@index([paymentId])
+  @@index([status, createdAt])
+  @@map("disputes")
+}
+
+/// The last invoice number used in each financial year. Incremented in the
+/// transaction that inserts the invoice, so a failure leaves no gap.
+model InvoiceCounter {
+  financialYear String @id @db.VarChar(7)
+  lastNumber    Int
+
+  @@map("invoice_counters")
+}
+
+/// Invoice and receipt of a payment (Phase 12). Names and tax are copied, so
+/// an issued invoice never changes.
+model Invoice {
+  id            String   @id @default(uuid()) @db.Uuid
+  /// INV/2026-27/000123
+  number        String   @unique @db.VarChar(30)
+  financialYear String   @db.VarChar(7)
+  sequence      Int
+  paymentId     String   @unique @db.Uuid
+  patientName   String   @db.VarChar(201)
+  doctorName    String   @db.VarChar(201)
+  /// What was paid, tax included.
+  totalAmount   Decimal  @db.Decimal(10, 2)
+  taxableAmount Decimal  @db.Decimal(10, 2)
+  gstRate       Decimal  @db.Decimal(5, 2)
+  gstAmount     Decimal  @db.Decimal(10, 2)
+  issuedAt      DateTime @db.Timestamptz(6)
+  /// Where the PDF is stored; null until the worker has rendered it.
+  objectKey     String?  @unique @db.VarChar(255)
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [paymentId], references: [id])
+
+  @@unique([financialYear, sequence])
+  @@map("invoices")
+}
+
+/// What the platform owes a doctor, entry by entry (Phase 12). Rows are only
+/// added; a payout claims the entries it covers.
+model DoctorLedgerEntry {
+  id             String          @id @default(uuid()) @db.Uuid
+  doctorId       String          @db.Uuid
+  consultationId String          @db.Uuid
+  paymentId      String          @db.Uuid
+  type           LedgerEntryType
+  grossAmount    Decimal         @db.Decimal(10, 2)
+  feePercent     Decimal         @db.Decimal(5, 2)
+  platformFee    Decimal         @db.Decimal(10, 2)
+  /// grossAmount - platformFee; negative for a reversal.
+  netAmount      Decimal         @db.Decimal(10, 2)
+  refundId       String?         @unique @db.Uuid
+  disputeId      String?         @unique @db.Uuid
+  /// Null while it is still owed.
+  payoutId       String?         @db.Uuid
+  createdAt      DateTime        @default(now()) @db.Timestamptz(6)
+
+  doctor       Doctor       @relation(fields: [doctorId], references: [id])
+  consultation Consultation @relation(fields: [consultationId], references: [id])
+  payment      Payment      @relation(fields: [paymentId], references: [id])
+  refund       Refund?      @relation(fields: [refundId], references: [id])
+  dispute      Dispute?     @relation(fields: [disputeId], references: [id])
+  payout       Payout?      @relation(fields: [payoutId], references: [id])
+
+  @@index([doctorId, createdAt])
+  @@index([paymentId])
+  @@index([consultationId])
+  @@index([payoutId])
+  @@map("doctor_ledger_entries")
+}
+
+/// A bank transfer made to a doctor, as an administrator recorded it.
+model Payout {
+  id           String   @id @default(uuid()) @db.Uuid
+  doctorId     String   @db.Uuid
+  amount       Decimal  @db.Decimal(12, 2)
+  entryCount   Int
+  /// The bank's reference (UTR) of the transfer.
+  reference    String   @unique @db.VarChar(100)
+  recordedById String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  doctor     Doctor              @relation(fields: [doctorId], references: [id])
+  recordedBy User?               @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+  entries    DoctorLedgerEntry[]
+
+  @@index([doctorId, createdAt])
+  @@map("payouts")
 }

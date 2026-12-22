@@ -15,6 +15,8 @@ import { paymentsRoutes } from "../modules/payments/payments.routes.js";
 import { searchRoutes } from "../modules/search/search.routes.js";
 import { specialtiesRoutes } from "../modules/specialties/specialties.routes.js";
 import { filesRoutes } from "../modules/files/files.routes.js";
+import { medicinesRoutes } from "../modules/medicines/medicines.routes.js";
+import { doctorEarningsRoutes } from "../modules/payments/money.routes.js";
 import { patientsRoutes } from "../modules/patients/patients.routes.js";
 import { adminRoutes } from "../modules/admin/admin.routes.js";
 import { registerHealthAndMetricsRoutes } from "../infrastructure/observability/health.js";
@@ -31,6 +33,7 @@ export async function registerRoutes(app: FastifyInstance) {
     async (v1) => {
       await v1.register(authRoutes, { prefix: "/auth" });
       await v1.register(doctorsRoutes, { prefix: "/doctors" });
+      await v1.register(doctorEarningsRoutes, { prefix: "/doctors" });
       await v1.register(availabilityRoutes, { prefix: "/availability" });
       await v1.register(bookingsRoutes, { prefix: "/bookings" });
       await v1.register(consultationsRoutes, { prefix: "/consultations" });
@@ -41,6 +44,7 @@ export async function registerRoutes(app: FastifyInstance) {
       });
       await v1.register(videoWebhookRoutes, { prefix: "/webhooks" });
       await v1.register(prescriptionsRoutes, { prefix: "/prescriptions" });
+      await v1.register(medicinesRoutes, { prefix: "/medicines" });
       await v1.register(paymentsRoutes, { prefix: "/payments" });
       await v1.register(searchRoutes, { prefix: "/search" });
       await v1.register(specialtiesRoutes, { prefix: "/specialties" });

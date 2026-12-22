@@ -38,11 +38,26 @@ import { scheduleTemplateSchema } from "../modules/availability/templates.dto.js
 import { doctorSearchCardSchema } from "../modules/search/search.dto.js";
 import { specialtySchema } from "../modules/specialties/specialties.service.js";
 import {
+  adminPaymentRecordSchema,
+  adminRefundSchema,
   consultationPaymentSchema,
+  disputeSchema,
+  doctorBalanceSchema,
+  earningsSummarySchema,
   initiatedPaymentSchema,
+  invoiceSchema,
+  ledgerEntrySchema,
+  paymentRecordSchema,
+  payoutSchema,
+  refundSchema,
   webhookAckSchema,
 } from "../modules/payments/payments.dto.js";
-import { prescriptionSchema } from "../modules/prescriptions/prescriptions.dto.js";
+import { medicineSchema } from "../modules/medicines/medicines.routes.js";
+import {
+  prescriptionEntrySchema,
+  prescriptionSchema,
+  prescriptionVerificationSchema,
+} from "../modules/prescriptions/prescriptions.dto.js";
 import { auditLogSchema, dashboardSchema } from "../modules/admin/admin.dto.js";
 import {
   downloadLinkSchema,
@@ -72,6 +87,19 @@ export const apiComponentSchemas: Record<string, ZodType> = {
   ConsultationPayment: consultationPaymentSchema,
   WebhookAck: webhookAckSchema,
   Prescription: prescriptionSchema,
+  PrescriptionEntry: prescriptionEntrySchema,
+  PrescriptionVerification: prescriptionVerificationSchema,
+  Medicine: medicineSchema,
+  Refund: refundSchema,
+  AdminRefund: adminRefundSchema,
+  PaymentRecord: paymentRecordSchema,
+  AdminPaymentRecord: adminPaymentRecordSchema,
+  Invoice: invoiceSchema,
+  Dispute: disputeSchema,
+  LedgerEntry: ledgerEntrySchema,
+  EarningsSummary: earningsSummarySchema,
+  Payout: payoutSchema,
+  DoctorBalance: doctorBalanceSchema,
   AuditLog: auditLogSchema,
   Dashboard: dashboardSchema,
   SessionUser: sessionUserSchema,

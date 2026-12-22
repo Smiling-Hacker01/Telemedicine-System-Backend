@@ -18,6 +18,16 @@ const flag = (fallback: boolean) =>
     .default(fallback ? "true" : "false")
     .transform((v) => v === "true");
 
+/** 0 to 100, at most 2 decimals. */
+const percent = z.coerce
+  .number()
+  .min(0)
+  .max(100)
+  .refine(
+    (v) => Math.abs(v * 100 - Math.round(v * 100)) < 1e-6,
+    "must have at most 2 decimal places",
+  );
+
 /** A duration like `30s`, `15m`, `12h` or `7d`. */
 const duration = z
   .string()
@@ -118,8 +128,36 @@ const environmentSchema = z.object({
 
   // Payment Webhook
   PAYMENT_WEBHOOK_SECRET: z.string().min(32),
-  // Only the mock adapter exists until the Razorpay adapter (Phase 12).
-  PAYMENT_PROVIDER: z.enum(["mock"]).default("mock"),
+  // `mock` takes no real money (development, tests); `razorpay` needs its keys.
+  PAYMENT_PROVIDER: z.enum(["mock", "razorpay"]).default("mock"),
+  RAZORPAY_KEY_ID: z.string().min(8).optional(),
+  RAZORPAY_KEY_SECRET: z.string().min(16).optional(),
+  // Set in the Razorpay dashboard next to the webhook URL.
+  RAZORPAY_WEBHOOK_SECRET: z
+    .string()
+    .min(16, "RAZORPAY_WEBHOOK_SECRET must be at least 16 characters")
+    .optional(),
+  RAZORPAY_API_URL: z
+    .string()
+    .url()
+    .transform((u) => u.replace(/\/+$/, ""))
+    .default("https://api.razorpay.com/v1"),
+
+  // The platform's share of what a patient pays; the doctor gets the rest.
+  PLATFORM_FEE_PERCENT: percent.default(20),
+
+  // Printed on invoices. Prices include GST; at 0 the service is exempt.
+  INVOICE_SELLER_NAME: z.string().min(2).max(200).default("Amrutam"),
+  INVOICE_SELLER_ADDRESS: z.string().max(500).optional(),
+  INVOICE_GSTIN: z
+    .string()
+    .regex(/^\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/, "must be a GSTIN")
+    .optional(),
+  INVOICE_SAC_CODE: z
+    .string()
+    .regex(/^\d{4,8}$/)
+    .default("999312"),
+  INVOICE_GST_PERCENT: percent.default(0),
   // How far a webhook timestamp may be from now before it is refused (replay window).
   PAYMENT_WEBHOOK_TOLERANCE_SEC: z.coerce
     .number()
@@ -147,6 +185,14 @@ const environmentSchema = z.object({
 
   // Links in emails (verify email, reset password) point at this web app.
   APP_PUBLIC_URL: z
+    .string()
+    .url()
+    .refine((u) => /^https?:\/\//i.test(u), "must be an http(s) URL")
+    .transform((u) => u.replace(/\/+$/, ""))
+    .default("http://localhost:3000"),
+  // Where this API is reachable from outside: the QR code on a prescription
+  // points at its verification endpoint.
+  API_PUBLIC_URL: z
     .string()
     .url()
     .refine((u) => /^https?:\/\//i.test(u), "must be an http(s) URL")
@@ -234,6 +280,8 @@ const DISTINCT_SECRETS = [
   "DATA_ENCRYPTION_KEY",
   "PRESCRIPTION_SIGNING_KEY",
   "PAYMENT_WEBHOOK_SECRET",
+  "RAZORPAY_KEY_SECRET",
+  "RAZORPAY_WEBHOOK_SECRET",
   "METRICS_TOKEN",
   "LIVEKIT_API_SECRET",
 ] as const;
@@ -255,15 +303,42 @@ export const refinedEnvironmentSchema = environmentSchema.superRefine(
         seen.set(value, name);
       }
     }
-    // Email links carry single-use credentials: never over plain HTTP in production.
-    if (
-      e.NODE_ENV === "production" &&
-      !e.APP_PUBLIC_URL.startsWith("https://")
-    ) {
+    // Email links carry single-use credentials, a scanned prescription must
+    // not be answered by someone in between, and Razorpay gets our key.
+    for (const name of [
+      "APP_PUBLIC_URL",
+      "API_PUBLIC_URL",
+      "RAZORPAY_API_URL",
+    ] as const) {
+      if (e.NODE_ENV === "production" && !e[name].startsWith("https://")) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: [name],
+          message: `${name} must use https in production`,
+        });
+      }
+    }
+    if (e.PAYMENT_PROVIDER === "razorpay") {
+      for (const name of [
+        "RAZORPAY_KEY_ID",
+        "RAZORPAY_KEY_SECRET",
+        "RAZORPAY_WEBHOOK_SECRET",
+      ] as const) {
+        if (!e[name]) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: [name],
+            message: `${name} is required when PAYMENT_PROVIDER is razorpay`,
+          });
+        }
+      }
+    }
+    // Charging GST without a registration number on the invoice is not legal.
+    if (e.INVOICE_GST_PERCENT > 0 && !e.INVOICE_GSTIN) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ["APP_PUBLIC_URL"],
-        message: "APP_PUBLIC_URL must use https in production",
+        path: ["INVOICE_GSTIN"],
+        message: "INVOICE_GSTIN is required when INVOICE_GST_PERCENT is not 0",
       });
     }
     // Calls carry health data and a bearer token: encrypted, except on a

@@ -246,9 +246,12 @@ async function main() {
 }
 
 async function seedDemoConsultation(
-  demoDoctor: { id: string; licenseNumber: string },
+  demoDoctor: { id: string; licenseNumber: string; userId: string },
   patientId: string,
 ) {
+  const profile = await prisma.profile.findUniqueOrThrow({
+    where: { userId: demoDoctor.userId },
+  });
   const demoSlotStart = new Date(Date.now() - 3600000);
   const demoSlotEnd = new Date(Date.now() - 1800000);
 
@@ -297,6 +300,7 @@ async function seedDemoConsultation(
         currency: "INR",
         status: PaymentStatus.SUCCESS,
         transactionId: "txn_demo_789456123",
+        paidAt: demoSlotStart,
         idempotencyKey: `idem_seed_${demoConsultation.id}`,
       },
     });
@@ -358,6 +362,8 @@ async function seedDemoConsultation(
         digitalSignature: signature,
         signatureVersion,
         version: 1,
+        doctorName: `${profile.firstName} ${profile.lastName}`,
+        licenseNumber: demoDoctor.licenseNumber,
         isImmutable: true,
       },
     });

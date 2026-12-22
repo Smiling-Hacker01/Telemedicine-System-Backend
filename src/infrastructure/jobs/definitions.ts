@@ -33,6 +33,12 @@ export const JOB_PAYLOADS = {
   "files.cleanup": z.object({}).strict(),
   "auth.tokens.cleanup": z.object({}).strict(),
   "availability.generate": z.object({}).strict(),
+  /** Sends a recorded refund to the payment provider (Phase 12). */
+  "payments.refund": z.object({ refundId: z.string().uuid() }).strict(),
+  /** Makes the invoice of a successful payment. */
+  "payments.invoice": z.object({ paymentId: z.string().uuid() }).strict(),
+  /** Finishes refunds and invoices whose own job was lost. */
+  "payments.sweep": z.object({}).strict(),
   /** Ends the call of a consultation that is over (Phase 11). */
   "video.room.close": z.object({ consultationId: z.string().uuid() }).strict(),
 } as const;
@@ -60,6 +66,8 @@ export const RETRY_BASE_DELAY_MS = 5000;
 export const FILES_CLEANUP_INTERVAL_SEC = 300;
 /** Deletes emailed tokens (verification, reset) a day after they lapse. */
 export const TOKENS_CLEANUP_INTERVAL_SEC = 3600;
+/** Picks up refunds and invoices whose job was lost. */
+export const PAYMENTS_SWEEP_INTERVAL_SEC = 300;
 /** Turns schedule templates into slots; 14 days ahead, so a lost run is harmless. */
 export const SLOT_GENERATION_INTERVAL_SEC = 24 * 3600;
 
