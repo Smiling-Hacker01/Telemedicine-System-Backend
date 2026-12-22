@@ -451,7 +451,7 @@ describe("toConsultationDto", () => {
 
   it("keeps a loaded-but-missing payment as null and hides notes on request", () => {
     const dto = toConsultationDto(
-      { ...base, payment: null, prescription: { id: "rx" } },
+      { ...base, payment: null, prescriptions: [{ id: "rx" }] },
       { includeNotes: false },
     );
     expect(dto.payment).toBeNull();

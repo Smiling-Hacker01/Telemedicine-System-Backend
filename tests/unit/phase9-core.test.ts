@@ -137,6 +137,7 @@ describe("email notifications", () => {
   it("a queue outage is reported as false, not thrown", async () => {
     setJobQueue({
       enqueue: () => Promise.reject(new Error("redis down")),
+      remove: async () => false,
       close: async () => {},
     } as JobQueue);
     await expect(sendEmailNotification(email)).resolves.toBe(false);

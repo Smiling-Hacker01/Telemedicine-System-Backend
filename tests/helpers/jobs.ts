@@ -13,6 +13,7 @@ export interface RecordedJob {
   id: string;
   name: JobName;
   payload: unknown;
+  delayMs?: number;
 }
 
 /**
@@ -32,9 +33,17 @@ export class RecordingJobQueue implements JobQueue {
     const data = JOB_PAYLOADS[name].parse(payload);
     const id = opts.jobId ?? `recorded-${++this.counter}`;
     if (!this.jobs.some((j) => j.id === id)) {
-      this.jobs.push({ id, name, payload: data });
+      this.jobs.push({ id, name, payload: data, delayMs: opts.delayMs });
     }
     return { id };
+  }
+
+  /** Like a delayed BullMQ job that had not started yet. */
+  async remove(jobId: string): Promise<boolean> {
+    const at = this.jobs.findIndex((j) => j.id === jobId);
+    if (at < 0) return false;
+    this.jobs.splice(at, 1);
+    return true;
   }
 
   async close(): Promise<void> {}

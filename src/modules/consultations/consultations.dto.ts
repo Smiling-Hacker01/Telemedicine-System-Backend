@@ -95,7 +95,7 @@ export const consultationViewInclude = {
   },
   slot: true,
   payment: true,
-  prescription: { select: { id: true } },
+  prescriptions: { select: { id: true }, take: 1 },
   intake: { select: { id: true } },
 } satisfies Prisma.ConsultationInclude;
 
@@ -112,7 +112,7 @@ export type ConsultationLike = Consultation & {
   };
   slot?: AvailabilitySlot;
   payment?: Payment | null;
-  prescription?: { id: string } | null;
+  prescriptions?: Array<{ id: string }>;
   intake?: { id: string } | null;
 };
 
@@ -148,7 +148,7 @@ export function toConsultationDto(
         })
       : null,
     clinicalNotesUpdatedAt: c.clinicalNotesUpdatedAt,
-    hasPrescription: Boolean(c.prescription),
+    hasPrescription: Boolean(c.prescriptions?.length),
     hasIntake: Boolean(c.intake),
     createdAt: c.createdAt,
     updatedAt: c.updatedAt,

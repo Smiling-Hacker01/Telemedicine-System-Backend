@@ -192,6 +192,45 @@ export class PrescriptionIntegrityError extends AppError {
   }
 }
 
+/** Prescriptions can be amended for a while after they were issued (D12). */
+export class AmendmentWindowClosedError extends AppError {
+  constructor(message: string) {
+    super(409, "AMENDMENT_WINDOW_CLOSED", message);
+  }
+}
+
+/** Someone tried to amend a version that is no longer the latest. */
+export class PrescriptionSupersededError extends AppError {
+  constructor(
+    message = "A newer version of this prescription exists. Reload it and amend that one.",
+  ) {
+    super(409, "PRESCRIPTION_SUPERSEDED", message);
+  }
+}
+
+/** The payment is not in a state that allows a refund. */
+export class PaymentNotRefundableError extends AppError {
+  constructor(message: string) {
+    super(409, "PAYMENT_NOT_REFUNDABLE", message);
+  }
+}
+
+/** The invoice is still being made; try again in a moment. */
+export class InvoiceNotReadyError extends AppError {
+  constructor(
+    message = "The invoice is being prepared. Try again in a moment.",
+  ) {
+    super(409, "INVOICE_NOT_READY", message);
+  }
+}
+
+/** What is owed to the doctor is not the amount that was transferred. */
+export class PayoutMismatchError extends AppError {
+  constructor(message: string, owed: string) {
+    super(409, "PAYOUT_MISMATCH", message, { owed });
+  }
+}
+
 /** Clinical notes are editable while IN_PROGRESS and for a while after COMPLETED (D7). */
 export class ConsultationNotesLockedError extends AppError {
   constructor(message: string) {
@@ -288,5 +327,23 @@ export class PasswordReusedError extends AppError {
 export class VerificationRequestStateError extends AppError {
   constructor(message: string) {
     super(409, "VERIFICATION_REQUEST_STATE", message);
+  }
+}
+
+/**
+ * A review cannot be written or changed in the state it is in (Phase 13):
+ * the consultation is not completed, it was already reviewed, the 7-day
+ * edit window has closed, or an administrator hid the review.
+ */
+export class ReviewStateError extends AppError {
+  constructor(
+    code:
+      | "REVIEW_NOT_ALLOWED"
+      | "REVIEW_EXISTS"
+      | "REVIEW_EDIT_WINDOW_CLOSED"
+      | "REVIEW_HIDDEN",
+    message: string,
+  ) {
+    super(409, code, message);
   }
 }

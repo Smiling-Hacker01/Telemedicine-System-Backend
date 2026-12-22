@@ -7,12 +7,10 @@ import {
   parseSignatureHeader,
   signWebhookPayload,
   verifyWebhookSignature,
-} from "../../src/modules/payments/webhook-signature.js";
+} from "../../src/infrastructure/payments/webhook-signature.js";
 import {
   canPaymentTransition,
   decideWebhookEffect,
-  isKnownEvent,
-  KNOWN_EVENTS,
   PAYMENT_TRANSITIONS,
 } from "../../src/modules/payments/payment-state.js";
 
@@ -101,7 +99,9 @@ describe("payment state machine (QA-21)", () => {
     [P.FAILED, P.PENDING],
     [P.FAILED, P.SUCCESS],
     [P.SUCCESS, P.REFUND_PENDING],
+    [P.SUCCESS, P.REFUNDED],
     [P.REFUND_PENDING, P.REFUNDED],
+    [P.REFUND_PENDING, P.SUCCESS],
   ];
 
   it("allows exactly the documented transitions", () => {
@@ -115,16 +115,11 @@ describe("payment state machine (QA-21)", () => {
     }
     expect(PAYMENT_TRANSITIONS[P.REFUNDED]).toEqual([]);
   });
-
-  it("knows its events", () => {
-    for (const e of KNOWN_EVENTS) expect(isKnownEvent(e)).toBe(true);
-    expect(isKnownEvent("payment.disputed")).toBe(false);
-  });
 });
 
 describe("decideWebhookEffect", () => {
   const decide = (
-    event: (typeof KNOWN_EVENTS)[number],
+    event: "payment.succeeded" | "payment.failed",
     payment: P,
     consultation: C = C.PENDING_PAYMENT,
     amountMatches = true,
@@ -188,24 +183,6 @@ describe("decideWebhookEffect", () => {
     );
     for (const p of [P.SUCCESS, P.REFUND_PENDING, P.REFUNDED]) {
       expect(decide("payment.failed", p).outcome).toBe("OUT_OF_ORDER");
-    }
-  });
-
-  it("refund.processed (QA-41)", () => {
-    expect(decide("refund.processed", P.REFUND_PENDING, C.CANCELLED)).toEqual({
-      outcome: "REFUND_PROCESSED",
-      paymentStatus: P.REFUNDED,
-    });
-    expect(
-      decide("refund.processed", P.REFUND_PENDING, C.CANCELLED, false),
-    ).toEqual({
-      outcome: "AMOUNT_MISMATCH",
-    });
-    expect(decide("refund.processed", P.REFUNDED).outcome).toBe(
-      "IDEMPOTENT_IGNORE",
-    );
-    for (const p of [P.INITIATED, P.PENDING, P.FAILED, P.SUCCESS]) {
-      expect(decide("refund.processed", p).outcome).toBe("OUT_OF_ORDER");
     }
   });
 });

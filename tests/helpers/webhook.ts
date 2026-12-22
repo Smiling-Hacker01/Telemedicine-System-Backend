@@ -2,7 +2,7 @@ import { env } from "../../src/config/environment.js";
 import {
   SIGNATURE_HEADER,
   signWebhookPayload,
-} from "../../src/modules/payments/webhook-signature.js";
+} from "../../src/infrastructure/payments/webhook-signature.js";
 
 export interface WebhookEventInput {
   event: "payment.succeeded" | "payment.failed" | "refund.processed" | string;

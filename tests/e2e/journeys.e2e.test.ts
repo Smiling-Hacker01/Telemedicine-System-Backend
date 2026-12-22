@@ -10,6 +10,7 @@ import {
   authHeader,
   buildTestApp,
   lastEmailedToken,
+  RecordingJobQueue,
   recordedEmails,
   signedWebhook,
   TEST_PASSWORD,
@@ -19,6 +20,9 @@ import {
   webhookSignature,
 } from "../helpers/index.js";
 import { expireUnpaidBookings } from "../../src/modules/bookings/booking-maintenance.js";
+import { invoicesService } from "../../src/modules/payments/invoices.service.js";
+import { refundsService } from "../../src/modules/payments/refunds.service.js";
+import { readQr } from "../helpers/pdf.js";
 import { deleteStoredObjects, uploadPdf } from "../helpers/storage.js";
 import {
   livekit,
@@ -26,6 +30,9 @@ import {
   validateRoomToken,
 } from "../helpers/livekit.js";
 import { getObjectStorage } from "../../src/infrastructure/storage/object-storage.js";
+import { peekJobQueue } from "../../src/infrastructure/jobs/job-queue.js";
+import { notificationsService } from "../../src/modules/notifications/notifications.service.js";
+import type { NotificationEvent } from "../../src/shared/notifications/events.js";
 
 describe("E2E journeys", () => {
   let app: FastifyInstance;
@@ -34,13 +41,20 @@ describe("E2E journeys", () => {
   const call = (
     method: "GET" | "POST" | "PATCH",
     url: string,
-    opts: { payload?: unknown; token?: string } = {},
+    opts: {
+      payload?: unknown;
+      token?: string;
+      headers?: Record<string, string>;
+    } = {},
   ) =>
     app.inject({
       method,
       url: `/api/v1${url}`,
       payload: opts.payload as object | undefined,
-      headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {},
+      headers: {
+        ...(opts.token ? { authorization: `Bearer ${opts.token}` } : {}),
+        ...opts.headers,
+      },
     });
 
   /** Follows the link in the verification email, as the user would. */
@@ -877,5 +891,273 @@ describe("E2E journeys", () => {
     );
     expect(history.json().data).toMatchObject([{ id, status: "COMPLETED" }]);
     await livekit().deleteRoom(id);
+  });
+
+  it("J9 paper and money: pay → invoice → prescription → amended → checked → earned → part refunded → paid out", async () => {
+    const { user: doctorUser, doctor } = await data.createDoctor({ fee: 600 });
+    const patientUser = await data.createPatient();
+    const patient = accessTokenFor(patientUser);
+    const doc = accessTokenFor(doctorUser);
+    const admin = accessTokenFor(await data.createAdmin(), {
+      mfaVerified: true,
+    });
+    const slot = await data.createSlot({ doctorId: doctor.id });
+    const booked = await call("POST", "/bookings", {
+      token: patient,
+      payload: { slotId: slot.id, consultationType: "VIDEO" },
+    });
+    const { id } = booked.json().data.consultation;
+    const intent = await call("POST", "/payments/initiate", {
+      token: patient,
+      payload: { consultationId: id },
+    });
+    const { paymentId, sandboxCompleteUrl } = intent.json().data;
+    const sandbox = (outcome: string) =>
+      call("POST", sandboxCompleteUrl.replace("/api/v1", ""), {
+        token: patient,
+        payload: { outcome },
+      });
+    expect((await sandbox("success")).json().status).toBe("PAYMENT_SUCCESS");
+
+    // The worker's part, then the receipt is there.
+    await invoicesService.issue(paymentId);
+    const receipt = await call("GET", `/payments/consultation/${id}/invoice`, {
+      token: patient,
+    });
+    const pdf = await fetch(receipt.json().data.invoice.download.url);
+    expect(pdf.status).toBe(200);
+    await pdf.arrayBuffer();
+
+    // The visit: the doctor looks a medicine up and prescribes it.
+    for (const status of ["IN_PROGRESS", "COMPLETED"]) {
+      const res = await call("PATCH", `/consultations/${id}/status`, {
+        token: doc,
+        payload: { status },
+      });
+      expect(res.statusCode).toBe(200);
+    }
+    const found = await call("GET", "/medicines?q=triphla", { token: doc });
+    const medicine = found.json().data.medicines[0].name;
+    expect(medicine).toMatch(/^Triphala/);
+    const content = {
+      diagnosis: "Slow digestion",
+      medications: [
+        { name: medicine, dosage: "5 g", frequency: "Night", durationDays: 7 },
+      ],
+    };
+    const issued = await call("POST", "/prescriptions", {
+      token: doc,
+      payload: { consultationId: id, ...content },
+    });
+    const amended = await call(
+      "POST",
+      `/prescriptions/${issued.json().data.prescription.id}/amendments`,
+      { token: doc, payload: { ...content, reason: "Dose made clearer" } },
+    );
+    expect(amended.statusCode).toBe(201);
+    const mine = await call("GET", "/prescriptions/my", { token: patient });
+    expect(mine.json().data).toMatchObject([{ version: 2 }]);
+
+    // The pharmacist scans the printed page.
+    const paper = await call(
+      "GET",
+      `/prescriptions/${mine.json().data[0].id}/pdf`,
+      { token: patient },
+    );
+    const code = new URL((await readQr(paper.rawPayload))!);
+    const check = await app.inject({ method: "GET", url: code.pathname });
+    expect(check.json().data.verification).toMatchObject({
+      valid: true,
+      inForce: true,
+    });
+
+    // The doctor earned 80%; a part refund takes its share back.
+    const key = `j9-${uniqueTag()}`;
+    data.trackIdempotencyKey(key);
+    const refund = await call("POST", `/admin/payments/${paymentId}/refund`, {
+      token: admin,
+      payload: { amount: 100, reason: "Call started late" },
+      headers: { "idempotency-key": key },
+    });
+    expect(refund.statusCode).toBe(202);
+    await refundsService.submit(refund.json().data.refund.id);
+    expect((await sandbox("refund")).json().status).toBe("REFUND_PROCESSED");
+    const earnings = () =>
+      call("GET", "/doctors/me/earnings/summary", { token: doc }).then(
+        (r) => r.json().data.earnings,
+      );
+    expect(await earnings()).toMatchObject({ pending: "400.00" });
+    const payout = await call("POST", "/admin/payouts", {
+      token: admin,
+      payload: {
+        doctorId: doctor.id,
+        amount: 400,
+        reference: `NEFT-${uniqueTag()}`,
+      },
+    });
+    expect(payout.statusCode).toBe(201);
+    expect(await earnings()).toMatchObject({
+      pending: "0.00",
+      settled: "400.00",
+    });
+  });
+
+  it("J10 after the visit: book → pay → notified and reminded → visit → review → rating → moderated → in the admin figures and audit export", async () => {
+    const { user: doctorUser, doctor } = await data.createDoctor({
+      fee: 700,
+      firstName: "Meera",
+      lastName: "Rao",
+    });
+    const patientUser = await data.createUser({
+      role: "PATIENT",
+      firstName: "Kiran",
+      lastName: "Das",
+    });
+    const patient = accessTokenFor(patientUser);
+    const doc = accessTokenFor(doctorUser);
+    const adminUser = await data.createAdmin();
+    const admin = accessTokenFor(adminUser, { mfaVerified: true });
+    const slot = await data.createSlot({
+      doctorId: doctor.id,
+      startsInMinutes: 30 * 60,
+    });
+    const booked = await call("POST", "/bookings", {
+      token: patient,
+      payload: { slotId: slot.id, consultationType: "VIDEO" },
+    });
+    const { id } = booked.json().data.consultation;
+    const intent = await call("POST", "/payments/initiate", {
+      token: patient,
+      payload: { consultationId: id },
+    });
+    const { paymentId, sandboxCompleteUrl } = intent.json().data;
+    const paid = await call("POST", sandboxCompleteUrl.replace("/api/v1", ""), {
+      token: patient,
+      payload: { outcome: "success" },
+    });
+    expect(paid.json().status).toBe("PAYMENT_SUCCESS");
+
+    // The worker delivers what the payment queued: two reminders are
+    // planned, and the confirmation and receipt arrive in both inboxes.
+    const queued = (peekJobQueue() as RecordingJobQueue).jobs.filter(
+      (j) =>
+        j.name === "notifications.dispatch" &&
+        [id, paymentId].some((x) => JSON.stringify(j.payload).includes(x)),
+    );
+    expect(
+      queued.filter((j) => j.id.startsWith("notify.reminder.")),
+    ).toHaveLength(2);
+    for (const j of queued) {
+      await notificationsService.dispatch(j.payload as NotificationEvent);
+    }
+    const inbox = (token: string) =>
+      call("GET", "/notifications", { token }).then((r) => r.json());
+    const patientInbox = await inbox(patient);
+    expect(patientInbox.data.map((n: { type: string }) => n.type)).toEqual(
+      expect.arrayContaining([
+        "BOOKING_CONFIRMED",
+        "PAYMENT_RECEIPT",
+        "CONSULTATION_REMINDER",
+      ]),
+    );
+    expect(
+      (await inbox(doc)).data.map((n: { type: string }) => n.type),
+    ).toEqual(
+      expect.arrayContaining(["BOOKING_RECEIVED", "CONSULTATION_REMINDER"]),
+    );
+    expect(recordedEmails(patientUser.email).map((e) => e.template)).toEqual(
+      expect.arrayContaining([
+        "booking-confirmed",
+        "payment-receipt",
+        "consultation-reminder",
+      ]),
+    );
+    const read = await call("POST", "/notifications/read-all", {
+      token: patient,
+    });
+    expect(read.json().data.marked).toBe(patientInbox.meta.total);
+    const unread = await call("GET", "/notifications/unread-count", {
+      token: patient,
+    });
+    expect(unread.json().data.unread).toBe(0);
+
+    // Not yet: a review needs a completed visit.
+    const early = await call("POST", `/consultations/${id}/review`, {
+      token: patient,
+      payload: { rating: 5 },
+    });
+    expect(early.json().errorCode).toBe("REVIEW_NOT_ALLOWED");
+    for (const status of ["IN_PROGRESS", "COMPLETED"]) {
+      const res = await call("PATCH", `/consultations/${id}/status`, {
+        token: doc,
+        payload: { status },
+      });
+      expect(res.statusCode).toBe(200);
+    }
+    const review = await call("POST", `/consultations/${id}/review`, {
+      token: patient,
+      payload: { rating: 4, comment: "Helpful and on time" },
+    });
+    expect(review.statusCode).toBe(201);
+    const reviewId = review.json().data.review.id;
+    const changed = await call("PATCH", `/reviews/${reviewId}`, {
+      token: patient,
+      payload: { rating: 5 },
+    });
+    expect(changed.json().data.review.rating).toBe(5);
+
+    const profile = () =>
+      call("GET", `/doctors/${doctor.id}`).then((r) => r.json().data.doctor);
+    expect(await profile()).toMatchObject({ rating: "5.00", totalReviews: 1 });
+    const listed = await call("GET", `/doctors/${doctor.id}/reviews`);
+    expect(listed.json().data).toEqual([
+      expect.objectContaining({
+        authorName: "Kiran D.",
+        rating: 5,
+        edited: true,
+      }),
+    ]);
+
+    // A moderator hides it: the rating goes with it.
+    const hidden = await call("POST", `/admin/reviews/${reviewId}/hide`, {
+      token: admin,
+      payload: { reason: "Names another patient" },
+    });
+    expect(hidden.statusCode).toBe(200);
+    expect(await profile()).toMatchObject({ rating: null, totalReviews: 0 });
+
+    // The day shows up in the admin figures and in the earnings of the doctor.
+    const today = new Date().toISOString().slice(0, 10);
+    const figures = await call(
+      "GET",
+      `/admin/analytics/timeseries?from=${today}&to=${today}&timeZone=UTC`,
+      { token: admin },
+    );
+    const bucket = figures.json().data.series.buckets[0];
+    expect(bucket.start).toBe(today);
+    expect(bucket.bookings).toBeGreaterThanOrEqual(1);
+    expect(Number(bucket.gross)).toBeGreaterThanOrEqual(700);
+    const earned = await call(
+      "GET",
+      `/doctors/me/earnings/timeseries?from=${today}&to=${today}&timeZone=UTC`,
+      { token: doc },
+    );
+    expect(earned.json().data.series.totals).toMatchObject({
+      consultations: 1,
+      earned: "560.00",
+    });
+
+    // And the moderation is in the audit export.
+    const from = new Date(Date.now() - 3600_000).toISOString();
+    const to = new Date(Date.now() + 60_000).toISOString();
+    const csv = await call(
+      "GET",
+      `/admin/audit-logs/export?from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&action=REVIEW_HIDDEN&actorId=${adminUser.id}`,
+      { token: admin },
+    );
+    expect(csv.statusCode).toBe(200);
+    const lines = csv.body.trim().split("\r\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[1]).toContain(reviewId);
   });
 });

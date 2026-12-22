@@ -186,7 +186,8 @@ export class SearchService {
           ? { consultationFee: "desc" }
           : input.sortBy === "experience_desc"
             ? { experienceYears: "desc" }
-            : { rating: "desc" };
+            : // Doctors nobody has reviewed yet come after the rated ones.
+              { rating: { sort: "desc", nulls: "last" } };
 
     // One snapshot: see SNAPSHOT_READ.
     const { doctors, total, nextSlots } = await prisma.$transaction(

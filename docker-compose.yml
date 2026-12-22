@@ -19,6 +19,7 @@ x-backend-env: &backend-env
   MAIL_FROM: "Amrutam <no-reply@amrutam.local>"
   # The web app that email links open (https is required in production mode)
   APP_PUBLIC_URL: https://localhost:3443
+  API_PUBLIC_URL: https://localhost:3443
   # Object storage (SeaweedFS locally; S3 in production)
   S3_ENDPOINT: http://s3:8333
   S3_PUBLIC_ENDPOINT: http://localhost:9002

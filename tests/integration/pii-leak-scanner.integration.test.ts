@@ -16,9 +16,18 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { FastifyInstance } from "fastify";
-import { ConsultationStatus, type User } from "@prisma/client";
+import {
+  ConsultationStatus,
+  LedgerEntryType,
+  PaymentStatus,
+  type User,
+} from "@prisma/client";
 import { prisma } from "../../src/config/database.js";
 import { encryptData } from "../../src/shared/security/crypto.js";
+import { getObjectStorage } from "../../src/infrastructure/storage/object-storage.js";
+import { invoicesService } from "../../src/modules/payments/invoices.service.js";
+import { notificationsService } from "../../src/modules/notifications/notifications.service.js";
+import { signatureDigest } from "../../src/modules/prescriptions/prescription-signature.js";
 import {
   authHeader,
   buildTestApp,
@@ -73,6 +82,8 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
   let specialty: string;
   let ownRequestId: string;
   let queuedRequestId: string;
+  let prescriptionId: string;
+  let digest: string;
 
   const PHI = {
     diagnosis: `Diagnosis-${tag}`,
@@ -90,6 +101,7 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
   };
 
   beforeAll(async () => {
+    await getObjectStorage().ensureBucket();
     app = await buildTestApp();
     specialty = `Scan${tag}`;
 
@@ -134,16 +146,44 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
 
     const slot = await data.createSlot({ doctorId });
     await data.createSlot({ doctorId }); // an open slot for the public list
-    const { consultation } = await data.createBooking({
+    const { consultation, payment } = await data.createBooking({
       patientId: users.patient.id,
       doctor: verified.doctor,
       slot,
       status: ConsultationStatus.IN_PROGRESS,
+      paymentStatus: PaymentStatus.SUCCESS,
+      transactionId: `scan_txn_${tag}`,
       notes: PHI.notes,
       clinicalNotes: PHI.clinicalNotes,
     });
     consultationId = consultation.id;
     bookingReference = consultation.bookingReference;
+    // Phase 12: an invoice, a dispute, an earning and a payout.
+    await invoicesService.issue(payment.id);
+    await prisma.dispute.create({
+      data: { paymentId: payment.id, amount: 10, reason: "Scan dispute" },
+    });
+    await prisma.doctorLedgerEntry.create({
+      data: {
+        doctorId,
+        consultationId,
+        paymentId: payment.id,
+        type: LedgerEntryType.EARNING,
+        grossAmount: 500,
+        feePercent: 20,
+        platformFee: 100,
+        netAmount: 400,
+      },
+    });
+    await prisma.payout.create({
+      data: {
+        doctorId,
+        amount: 1,
+        entryCount: 0,
+        reference: `scan-${tag}`,
+        recordedById: users.admin.id,
+      },
+    });
     await prisma.scheduleTemplate.create({
       data: {
         doctorId,
@@ -225,7 +265,35 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
       },
     });
     expect(issued.statusCode).toBe(201);
+    prescriptionId = issued.json().data.prescription.id;
+    const { digitalSignature } = await prisma.prescription.findUniqueOrThrow({
+      where: { id: prescriptionId },
+    });
+    digest = signatureDigest(digitalSignature);
+
+    // Phase 13: a review of the consultation and the notifications its
+    // booking sends (in-app, with names and times in them).
+    await prisma.review.create({
+      data: {
+        consultationId,
+        doctorId,
+        patientId: users.patient.id,
+        rating: 4,
+        comment: "Scan review",
+      },
+    });
+    await notificationsService.dispatch({
+      kind: "booking.confirmed",
+      consultationId,
+    });
+    await notificationsService.updatePreferences(users.patient.id, {
+      reminderSms: true,
+    });
   });
+
+  /** A calendar day relative to today (UTC), YYYY-MM-DD. */
+  const day = (offset: number) =>
+    new Date(Date.now() + offset * 24 * 3600_000).toISOString().slice(0, 10);
 
   afterAll(async () => {
     await data.cleanup();
@@ -283,12 +351,47 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     // Scoped to the scan's patient, so the booking with notes is in the page.
     "/api/v1/admin/bookings": () =>
       `/api/v1/admin/bookings?patientId=${users.patient.id}`,
+    "/api/v1/prescriptions/my": () => "/api/v1/prescriptions/my",
+    "/api/v1/prescriptions/:id/pdf": () =>
+      `/api/v1/prescriptions/${prescriptionId}/pdf`,
+    "/api/v1/prescriptions/verify/:id/:signatureDigest": () =>
+      `/api/v1/prescriptions/verify/${prescriptionId}/${digest}`,
+    "/api/v1/medicines": () => "/api/v1/medicines?q=ashwagandha",
+    "/api/v1/payments/my": () => "/api/v1/payments/my",
+    "/api/v1/payments/consultation/:consultationId/invoice": () =>
+      `/api/v1/payments/consultation/${consultationId}/invoice`,
+    "/api/v1/doctors/me/earnings": () => "/api/v1/doctors/me/earnings",
+    "/api/v1/doctors/me/earnings/summary": () =>
+      "/api/v1/doctors/me/earnings/summary",
+    "/api/v1/doctors/me/payouts": () => "/api/v1/doctors/me/payouts",
+    "/api/v1/admin/payments": () =>
+      `/api/v1/admin/payments?patientId=${users.patient.id}`,
+    "/api/v1/admin/disputes": () => "/api/v1/admin/disputes?limit=100",
+    "/api/v1/admin/payouts": () => `/api/v1/admin/payouts?doctorId=${doctorId}`,
+    "/api/v1/admin/payouts/balances": () =>
+      "/api/v1/admin/payouts/balances?limit=100",
+    // Phase 13
+    "/api/v1/reviews/mine": () => "/api/v1/reviews/mine",
+    "/api/v1/doctors/:id/reviews": () => `/api/v1/doctors/${doctorId}/reviews`,
+    "/api/v1/admin/reviews": () => `/api/v1/admin/reviews?doctorId=${doctorId}`,
+    "/api/v1/notifications": () => "/api/v1/notifications",
+    "/api/v1/notifications/unread-count": () =>
+      "/api/v1/notifications/unread-count",
+    "/api/v1/notifications/preferences": () =>
+      "/api/v1/notifications/preferences",
+    "/api/v1/admin/analytics/timeseries": () =>
+      `/api/v1/admin/analytics/timeseries?from=${day(-30)}&to=${day(0)}`,
+    "/api/v1/doctors/me/earnings/timeseries": () =>
+      `/api/v1/doctors/me/earnings/timeseries?from=${day(-30)}&to=${day(0)}&interval=week`,
+    "/api/v1/admin/audit-logs/export": () =>
+      `/api/v1/admin/audit-logs/export?from=${encodeURIComponent(new Date(Date.now() - 3600_000).toISOString())}&to=${encodeURIComponent(new Date(Date.now() + 3600_000).toISOString())}`,
   };
 
   /** Routes whose replies may carry each kind of PHI (to permitted callers). */
   const PHI_ROUTES = {
     prescription: new Set([
       "/api/v1/prescriptions/consultation/:consultationId",
+      "/api/v1/prescriptions/my",
     ]),
     notes: new Set([
       "/api/v1/bookings/my-bookings",
@@ -309,6 +412,7 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
   /** Administrators may see account emails here, nothing more personal. */
   const ADMIN_EMAIL_ROUTES = new Set([
     "/api/v1/admin/audit-logs",
+    "/api/v1/admin/audit-logs/export",
     "/api/v1/admin/doctors",
     "/api/v1/admin/doctors/:id",
     "/api/v1/admin/users",
@@ -359,7 +463,12 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
         if (res.statusCode !== 200) continue;
         served++;
 
-        const keys = collectKeys(res.json());
+        // A PDF or a CSV has no keys; who may open one is checked in its
+        // own tests. Their bodies are still searched for values below.
+        const isJson = String(res.headers["content-type"]).startsWith(
+          "application/json",
+        );
+        const keys = isJson ? collectKeys(res.json()) : new Set<string>();
         for (const k of SECRET_KEYS) {
           if (keys.has(k)) findings.push(`${where}: secret key ${k}`);
         }

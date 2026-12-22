@@ -40,6 +40,9 @@ import {
 } from "../doctors/verification.schemas.js";
 import { doctorsController } from "../doctors/doctors.controller.js";
 import { adminDoctorSchema } from "../doctors/doctors.dto.js";
+import { adminMoneyRoutes } from "../payments/money.routes.js";
+import { adminReviewRoutes } from "../reviews/reviews.routes.js";
+import { adminInsightRoutes } from "./insight.routes.js";
 
 const tags = ["Admin"];
 
@@ -51,6 +54,12 @@ export async function adminRoutes(fastify: FastifyInstance) {
   // an admin learns nothing from validation errors.
   app.addHook("onRequest", authenticateToken);
   app.addHook("onRequest", requireRoles([UserRole.ADMIN]));
+
+  // Payments, refunds, disputes and payouts (Phase 12); the hooks apply.
+  await fastify.register(adminMoneyRoutes);
+  // Review moderation and insight (Phase 13).
+  await fastify.register(adminReviewRoutes);
+  await fastify.register(adminInsightRoutes);
 
   app.get(
     "/analytics",

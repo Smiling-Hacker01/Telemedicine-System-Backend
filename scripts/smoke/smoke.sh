@@ -578,6 +578,155 @@ if [[ "${SMOKE_PHASE:-0}" -ge 11 ]]; then
   fi
 fi
 
+# Phase 12 checks: paper and money (seeded doctor; needs the worker and storage)
+if [[ "${SMOKE_PHASE:-0}" -ge 12 ]]; then
+  check "the medicine list needs JWT" 401 GET "/api/v1/medicines?q=tulsi"
+  check "refunds are for administrators" 401 POST /api/v1/admin/payments/00000000-0000-4000-8000-000000000000/refund '{"reason":"smoke test refund"}'
+  check "earnings need JWT" 401 GET /api/v1/doctors/me/earnings/summary
+  call GET "/api/v1/prescriptions/verify/00000000-0000-4000-8000-000000000000/$(printf 'a%.0s' {1..64})"
+  [[ "$CODE" == 200 && "$(echo "$BODY" | json ".data.verification.valid")" == false ]] && pass "an unknown prescription does not check out (public)" || fail "verify: $CODE ${BODY:0:160}"
+
+  call POST /api/v1/auth/login "" '{"email":"dr.sharma@amrutam.co.in","password":"AmrutamSecure2026!"}'
+  drtok=$(echo "$BODY" | json ".data.tokens?.accessToken")
+  if [[ -z "$drtok" ]]; then
+    echo "SKIP  paper and money: the seeded doctor cannot log in"
+  else
+    call GET /api/v1/doctors/me/earnings/summary "$drtok"
+    before=$(echo "$BODY" | json ".data.earnings.pending")
+    at=$(node -e 'const t=Date.now()+3*864e5+Math.floor(Math.random()*864e5/18e5)*18e5;console.log(JSON.stringify({startTime:new Date(t).toISOString(),endTime:new Date(t+18e5).toISOString()}))')
+    call POST /api/v1/availability/ "$drtok" "$at"
+    slot=$(echo "$BODY" | json ".data.slot.id")
+    buyer=$(register money)
+    call POST /api/v1/bookings/ "$buyer" "{\"slotId\":\"$slot\",\"consultationType\":\"VIDEO\"}"
+    cid=$(echo "$BODY" | json ".data.consultation.id")
+    call POST /api/v1/payments/initiate "$buyer" "{\"consultationId\":\"$cid\"}"
+    sandbox=$(echo "$BODY" | json ".data.sandboxCompleteUrl")
+    if [[ -z "$sandbox" ]]; then
+      echo "SKIP  paper and money: the server has no sandbox to pay with"
+    else
+      call POST "$sandbox" "$buyer" '{"outcome":"success"}'
+      for _ in $(seq 1 50); do
+        call GET "/api/v1/payments/consultation/$cid/invoice" "$buyer"
+        [[ "$CODE" == 200 ]] && break; sleep 0.2
+      done
+      number=$(echo "$BODY" | json ".data.invoice.number")
+      [[ "$number" =~ ^INV/[0-9]{4}-[0-9]{2}/[0-9]{6}$ ]] && pass "the worker made the invoice ($number)" || fail "invoice: $CODE ${BODY:0:160}"
+      pdf=$(curl -s "$(echo "$BODY" | json ".data.invoice.download.url")" | head -c 5)
+      [[ "$pdf" == "%PDF-" ]] && pass "its PDF is in storage" || fail "invoice PDF: $pdf"
+      call GET /api/v1/payments/my "$buyer"
+      [[ "$(echo "$BODY" | json ".data[0].invoiceNumber")" == "$number" ]] && pass "and in the payment history" || fail "history: ${BODY:0:160}"
+
+      call GET "/api/v1/medicines?q=triphla" "$drtok"
+      medicine=$(echo "$BODY" | json ".data.medicines[0].name")
+      [[ "$medicine" == Triphala* ]] && pass "the medicine search forgives a typo ($medicine)" || fail "medicines: ${BODY:0:160}"
+      call PATCH "/api/v1/consultations/$cid/status" "$drtok" '{"status":"IN_PROGRESS"}'
+      rx="{\"consultationId\":\"$cid\",\"diagnosis\":\"Smoke test indigestion\",\"medications\":[{\"name\":\"$medicine\",\"dosage\":\"5 g\",\"frequency\":\"Night\",\"durationDays\":7}]}"
+      call POST /api/v1/prescriptions/ "$drtok" "$rx"
+      first=$(echo "$BODY" | json ".data.prescription.id")
+      call POST "/api/v1/prescriptions/$first/amendments" "$drtok" "${rx/\"consultationId\":\"$cid\",/\"reason\":\"Dose made clearer\",}"
+      expect_code "the doctor amends the prescription" 201
+      call GET /api/v1/prescriptions/my "$buyer"
+      [[ "$(echo "$BODY" | json ".data[0].version")" == 2 ]] && pass "the patient sees version 2" || fail "my prescriptions: ${BODY:0:160}"
+      CODE=$(curl -s -o "$tmp_body" -w "%{http_code}" -H "authorization: Bearer $buyer" "$BASE_URL/api/v1/prescriptions/$first/pdf")
+      [[ "$CODE" == 200 && "$(head -c 5 "$tmp_body")" == "%PDF-" ]] && pass "the old version prints" || fail "prescription PDF: $CODE"
+      call PATCH "/api/v1/consultations/$cid/status" "$drtok" '{"status":"COMPLETED"}'
+      call GET /api/v1/doctors/me/earnings/summary "$drtok"
+      after=$(echo "$BODY" | json ".data.earnings.pending")
+      fee=$(echo "$BODY" | json ".data.earnings.platformFeePercent")
+      grew=$(node -e 'console.log((Number(process.argv[2])-Number(process.argv[1])).toFixed(2))' "$before" "$after")
+      [[ "$grew" != "0.00" && -n "$after" ]] && pass "the visit earned the doctor $grew after a $fee% fee" || fail "earnings: ${BODY:0:160}"
+    fi
+  fi
+fi
+
+# Phase 13 checks: notifications, reviews and admin insight (seeded doctor;
+# needs the worker and Mailpit; the admin part needs the Phase 9 admin token)
+if [[ "${SMOKE_PHASE:-0}" -ge 13 ]]; then
+  check "notifications need JWT" 401 GET /api/v1/notifications
+  check "the audit export is for administrators" 401 GET "/api/v1/admin/audit-logs/export?from=2026-01-01T00:00:00Z&to=2026-01-02T00:00:00Z"
+  call GET "/api/v1/search/doctors?limit=50"
+  sharma=$(echo "$BODY" | json '.data.find(d=>d.lastName==="Sharma")?.id')
+  call GET "/api/v1/doctors/$sharma/reviews"
+  [[ "$CODE" == 200 && "$(echo "$BODY" | json ".data[0].authorName")" =~ ^[A-Za-z]+\ [A-Z]\.$ ]] && pass "public reviews show a first name and an initial" || fail "reviews: $CODE ${BODY:0:160}"
+
+  call POST /api/v1/auth/login "" '{"email":"dr.sharma@amrutam.co.in","password":"AmrutamSecure2026!"}'
+  drtok=$(echo "$BODY" | json ".data.tokens?.accessToken")
+  if [[ -z "$drtok" ]]; then
+    echo "SKIP  notifications and reviews: the seeded doctor cannot log in"
+  else
+    at=$(node -e 'const t=Date.now()+4*864e5+Math.floor(Math.random()*864e5/18e5)*18e5;console.log(JSON.stringify({startTime:new Date(t).toISOString(),endTime:new Date(t+18e5).toISOString()}))')
+    call POST /api/v1/availability/ "$drtok" "$at"
+    slot=$(echo "$BODY" | json ".data.slot.id")
+    reviewer=$(register review)
+    call PATCH /api/v1/notifications/preferences "$reviewer" '{"timeZone":"Europe/London"}'
+    [[ "$(echo "$BODY" | json ".data.preferences.timeZone")" == Europe/London ]] && pass "the patient sets a time zone for messages" || fail "preferences: $CODE ${BODY:0:160}"
+    call POST /api/v1/bookings/ "$reviewer" "{\"slotId\":\"$slot\",\"consultationType\":\"VIDEO\"}"
+    cid=$(echo "$BODY" | json ".data.consultation.id")
+    call POST /api/v1/payments/initiate "$reviewer" "{\"consultationId\":\"$cid\"}"
+    sandbox=$(echo "$BODY" | json ".data.sandboxCompleteUrl")
+    if [[ -z "$sandbox" ]]; then
+      echo "SKIP  notifications and reviews: the server has no sandbox to pay with"
+    else
+      call POST "$sandbox" "$reviewer" '{"outcome":"success"}'
+      for _ in $(seq 1 50); do
+        call GET /api/v1/notifications/unread-count "$reviewer"
+        [[ "$(echo "$BODY" | json ".data.unread")" -ge 2 ]] 2>/dev/null && break; sleep 0.2
+      done
+      call GET /api/v1/notifications "$reviewer"
+      kinds=$(echo "$BODY" | json '.data.map(n=>n.type).sort().join(",")')
+      [[ "$kinds" == "BOOKING_CONFIRMED,PAYMENT_RECEIPT" ]] && pass "the worker put the confirmation and receipt in the inbox" || fail "inbox: $kinds ${BODY:0:160}"
+      call GET /api/v1/notifications "$drtok"
+      [[ "$(echo "$BODY" | json '.data.some(n=>n.type==="BOOKING_RECEIVED"&&n.data.consultationId==="'"$cid"'")')" == true ]] && pass "the doctor hears of the booking" || fail "doctor inbox: ${BODY:0:160}"
+      me=$(curl -s -H "authorization: Bearer $reviewer" "$BASE_URL/api/v1/auth/me" | json ".data.user.email")
+      mails=$(node -e '
+        const [base, to] = process.argv.slice(1);
+        (async () => {
+          for (let i = 0; i < 50; i++) {
+            const q = encodeURIComponent("to:\"" + to + "\"");
+            const found = await (await fetch(base + "/api/v1/search?query=" + q)).json();
+            const subjects = found.messages.map((m) => m.Subject).sort();
+            if (subjects.includes("Payment received") && subjects.includes("Your consultation is booked")) return console.log("both");
+            await new Promise((r) => setTimeout(r, 200));
+          }
+          console.log("missing");
+        })().catch(() => console.log("error"));' "$MAILPIT_URL" "$me")
+      [[ "$mails" == both ]] && pass "the booking and receipt emails were delivered" || fail "emails: $mails"
+      call POST /api/v1/notifications/read-all "$reviewer"
+      [[ "$(echo "$BODY" | json ".data.marked")" -ge 2 ]] 2>/dev/null && pass "read all" || fail "read all: ${BODY:0:160}"
+
+      call POST "/api/v1/consultations/$cid/review" "$reviewer" '{"rating":5}'
+      expect_code "no review before the visit" 409
+      call PATCH "/api/v1/consultations/$cid/status" "$drtok" '{"status":"IN_PROGRESS"}'
+      call PATCH "/api/v1/consultations/$cid/status" "$drtok" '{"status":"COMPLETED"}'
+      call POST "/api/v1/consultations/$cid/review" "$reviewer" '{"rating":4,"comment":"Smoke test review"}'
+      expect_code "the patient reviews the visit" 201
+      rid=$(echo "$BODY" | json ".data.review.id")
+      call POST "/api/v1/consultations/$cid/review" "$reviewer" '{"rating":1}'
+      expect_code "only once" 409
+      call PATCH "/api/v1/reviews/$rid" "$reviewer" '{"rating":5}'
+      expect_code "and changes it" 200
+      call GET "/api/v1/doctors/$sharma"
+      [[ "$(echo "$BODY" | json ".data.doctor.totalReviews")" -ge 2 ]] 2>/dev/null && pass "the rating counts it ($(echo "$BODY" | json ".data.doctor.rating"))" || fail "rating: ${BODY:0:160}"
+      today=$(date -u +%Y-%m-%d)
+      call GET "/api/v1/doctors/me/earnings/timeseries?from=$today&to=$today&timeZone=UTC" "$drtok"
+      [[ "$(echo "$BODY" | json ".data.series.totals.consultations")" -ge 1 ]] 2>/dev/null && pass "the doctor's earnings today" || fail "earnings series: $CODE ${BODY:0:160}"
+
+      if [[ -z "${admtok:-}" ]]; then
+        echo "SKIP  admin insight: no MFA-verified admin token from the Phase 9 checks"
+      else
+        call POST "/api/v1/admin/reviews/$rid/hide" "$admtok" '{"reason":"Smoke test moderation"}'
+        expect_code "an admin hides the review" 200
+        call GET "/api/v1/admin/analytics/timeseries?from=$today&to=$today&timeZone=UTC" "$admtok"
+        [[ "$(echo "$BODY" | json ".data.series.buckets[0].payments")" -ge 1 ]] 2>/dev/null && pass "today's payments in the time series" || fail "time series: $CODE ${BODY:0:160}"
+        from=$(node -e 'console.log(new Date(Date.now()-36e5).toISOString())')
+        to=$(node -e 'console.log(new Date(Date.now()+6e4).toISOString())')
+        CODE=$(curl -s -o "$tmp_body" -w "%{http_code}" -H "authorization: Bearer $admtok" "$BASE_URL/api/v1/admin/audit-logs/export?from=$from&to=$to&action=REVIEW_HIDDEN")
+        [[ "$CODE" == 200 && "$(head -c 13 "$tmp_body")" == "timestamp,id," ]] && grep -q "$rid" "$tmp_body" && pass "the audit export has the moderation" || fail "audit export: $CODE $(head -c 160 "$tmp_body")"
+      fi
+    fi
+  fi
+fi
+
 echo
 if [[ $failures -eq 0 ]]; then echo "Smoke: all checks passed"; else echo "Smoke: $failures check(s) failed"; fi
 exit $failures

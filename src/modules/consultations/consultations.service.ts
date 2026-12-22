@@ -5,6 +5,7 @@ import {
   Prisma,
 } from "@prisma/client";
 import { prisma } from "../../config/database.js";
+import { notificationsService } from "../notifications/notifications.service.js";
 import { auditService } from "../../shared/security/audit.service.js";
 import {
   ConcurrencyConflictError,
@@ -37,6 +38,9 @@ import {
 } from "./consultations.dto.js";
 import { auditConsultationView } from "./consultation-audit.js";
 import { sealNote } from "./notes-crypto.js";
+import { TX_LIMITS } from "../../shared/db/transaction-retry.js";
+import { EARNING_STATUSES, ledgerService } from "../payments/ledger.service.js";
+import { lockPayment } from "../payments/locked-payment.js";
 
 type RequestingUser = { userId: string; role: UserRole };
 
@@ -60,7 +64,10 @@ export class ConsultationsService {
   ): Promise<ConsultationView> {
     const consultation = await prisma.consultation.findUnique({
       where: { id: consultationId },
-      include: { doctor: { select: { userId: true } } },
+      include: {
+        doctor: { select: { userId: true } },
+        payment: { select: { id: true } },
+      },
     });
     if (!consultation) {
       throw new NotFoundError("Consultation", consultationId);
@@ -107,15 +114,22 @@ export class ConsultationsService {
     // Compare-and-set on the status read above: a concurrent change (a
     // payment, a cancellation, another doctor click) makes this a 409 rather
     // than a lost update.
-    const { count } = await prisma.consultation.updateMany({
-      where: { id: consultationId, status: from },
-      data,
-    });
-    if (count === 0) {
-      throw new ConcurrencyConflictError(
-        "The consultation changed while it was being updated. Reload and retry.",
-      );
-    }
+    await prisma.$transaction(async (tx) => {
+      const { count } = await tx.consultation.updateMany({
+        where: { id: consultationId, status: from },
+        data,
+      });
+      if (count === 0) {
+        throw new ConcurrencyConflictError(
+          "The consultation changed while it was being updated. Reload and retry.",
+        );
+      }
+      // It took place (or the patient stayed away): the doctor has earned it.
+      if (consultation.payment && EARNING_STATUSES.includes(to)) {
+        const payment = await lockPayment(tx, consultation.payment.id);
+        await ledgerService.accrue(tx, payment!);
+      }
+    }, TX_LIMITS);
 
     const overridden =
       from === ConsultationStatus.PENDING_PAYMENT &&
@@ -136,6 +150,13 @@ export class ConsultationsService {
         ...(overridden ? { overrideReason: input.overrideReason } : {}),
       },
     });
+    if (overridden) {
+      await notificationsService.queue({
+        kind: "booking.confirmed",
+        consultationId,
+      });
+      await notificationsService.scheduleReminders(consultation);
+    }
     if (TERMINAL_STATUSES.has(to)) {
       await announceConsultationEnded({ ...consultation, status: to });
     } else {

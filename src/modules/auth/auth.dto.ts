@@ -71,7 +71,7 @@ export const meSchema = z.object({
         specialties: z.array(z.string()),
         experienceYears: z.number().int(),
         consultationFee: decimalString,
-        rating: decimalString,
+        rating: decimalString.nullable(),
         totalReviews: z.number().int(),
         bio: z.string().nullable(),
         isVerified: z.boolean(),

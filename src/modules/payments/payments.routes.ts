@@ -1,6 +1,6 @@
 import { FastifyInstance } from "fastify";
 import type { ZodTypeProvider } from "fastify-type-provider-zod";
-import { UserRole } from "@prisma/client";
+import { UserRole, type PaymentStatus } from "@prisma/client";
 import { paymentsController } from "./payments.controller.js";
 import {
   authenticateToken,
@@ -12,16 +12,19 @@ import {
 } from "../../shared/validation/schemas.js";
 import {
   initiatePaymentSchema,
+  myPaymentsQuerySchema,
   sandboxCompleteSchema,
   type InitiatePaymentInput,
   type SandboxCompleteInput,
 } from "./payments.schemas.js";
 import { sandboxEnabled } from "./payments.service.js";
 import { z } from "zod";
-import { success } from "../../shared/http/response-schemas.js";
+import { paginated, success } from "../../shared/http/response-schemas.js";
 import {
   consultationPaymentSchema,
   initiatedPaymentSchema,
+  invoiceSchema,
+  paymentRecordSchema,
   webhookAckSchema,
 } from "./payments.dto.js";
 
@@ -58,6 +61,35 @@ export async function paymentsRoutes(fastify: FastifyInstance) {
       preHandler: [authenticateToken],
     },
     paymentsController.getForConsultation,
+  );
+
+  // The patient's payment history (Phase 12)
+  app.get<{
+    Querystring: { page: number; limit: number; status?: PaymentStatus };
+  }>(
+    "/my",
+    {
+      schema: {
+        tags,
+        querystring: myPaymentsQuerySchema,
+        response: { 200: paginated(paymentRecordSchema) },
+      },
+      preHandler: [authenticateToken, requireRoles([UserRole.PATIENT])],
+    },
+    paymentsController.listMine,
+  );
+
+  app.get<{ Params: { consultationId: string } }>(
+    "/consultation/:consultationId/invoice",
+    {
+      schema: {
+        tags,
+        params: consultationIdParams,
+        response: { 200: success(z.object({ invoice: invoiceSchema })) },
+      },
+      preHandler: [authenticateToken],
+    },
+    paymentsController.getInvoice,
   );
 
   // The webhook gets its own context whose only body parser keeps the raw

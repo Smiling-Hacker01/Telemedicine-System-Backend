@@ -107,4 +107,27 @@ Status: `open`, `in progress`, `partial` (the regression test passes; part of th
 | The whole visit over HTTP | journey J8 |
 | Leaks and contract for every new route | leak scanner, `openapi-contract` |
 
+**Phase 12 (clinical, payments and money):** no register bug; two found on the way. P12-01: a doctor changing their licence number made all their earlier prescriptions read as `signatureValid: false` (test: `prescription-versions.integration › a doctor's new licence number does not spoil what they signed before`). P12-02, found by the new state-machine test before it shipped: allowing `REFUND_PENDING → SUCCESS` (a refused refund) also let a repeated `payment.succeeded` event undo a pending refund (test: `refunds-and-disputes.integration › part, then the rest`).
+
+| Phase 12 component | Tests |
+| :--- | :--- |
+| Money arithmetic, statuses, GST, invoice numbers, Razorpay and mock formats, printed prescription and its QR code (read back by a QR decoder), settings | `phase12-core`, `payments-core` |
+| Refunds (admin, cancellation, late payment, idempotency, races, provider answers), disputes, the sweep | `refunds-and-disputes.integration` |
+| Invoices (gap-free under concurrency and failures, storage, access), earnings, payouts, payment lists, revenue | `invoices-and-payouts.integration` (real storage) |
+| Amendments, the patient's list, PDF, public check and its rate limit, medicine search | `prescription-versions.integration` |
+| Razorpay adapter against a local server, and through the API | `razorpay.integration` (real test mode only with keys) |
+| The whole flow over HTTP | journey J9 |
+| Leaks and contract for every new route | leak scanner, `openapi-contract` |
+
+**Phase 13 (engagement and admin insight):** no register bug. Audit finding fixed: every doctor showed a 5.00 rating nobody gave (the column default) and the seed claimed reviews that did not exist (test: `reviews.integration › a new doctor has no rating until the first review`). Also found: the booking emails written in Phase 8 were never sent by anything; they now are.
+
+| Phase 13 component | Tests |
+| :--- | :--- |
+| CSV escaping, time buckets and limits, review rules, notification events and job ids, reminder planning, preferences, the new emails | `phase13-core` |
+| Reviews, the rating under concurrency, editing window, moderation, public listing, search order | `reviews.integration` |
+| What each event sends and to whom, once; preferences; reminders dropped for cancelled or moved bookings; inbox; the sweep; the job queue | `notifications.integration` |
+| Time series (zones, daylight saving, empty buckets, limits), doctor earnings, the CSV export (filters, escaping, 100,000 rows streamed) | `admin-insight.integration` |
+| The whole flow over HTTP | journey J10 |
+| Leaks and contract for every new route | leak scanner, `openapi-contract` |
+
 **Register closed (Phase 7):** all 53 audited bugs are fixed. No `knownBug` remains, and `SHOW_KNOWN_BUGS=1 npx vitest run tests/regression` passes 70/70. QA-08 stays marked partial only because the real payment gateway checkout is the Phase 12 feature; its bug (no way to learn a payment's status) is fixed. Phases 8–13 are the audit-gap features.
