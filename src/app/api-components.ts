@@ -60,6 +60,19 @@ import {
 } from "../modules/prescriptions/prescriptions.dto.js";
 import { auditLogSchema, dashboardSchema } from "../modules/admin/admin.dto.js";
 import {
+  earningsSeriesSchema,
+  revenueSeriesSchema,
+} from "../modules/admin/insight.routes.js";
+import {
+  adminReviewSchema,
+  myReviewSchema,
+  publicReviewSchema,
+} from "../modules/reviews/reviews.dto.js";
+import {
+  notificationSchema,
+  preferencesSchema,
+} from "../modules/notifications/notifications.routes.js";
+import {
   downloadLinkSchema,
   fileSchema,
   presignedUploadSchema,
@@ -113,6 +126,13 @@ export const apiComponentSchemas: Record<string, ZodType> = {
   ChatMessage: messageSchema,
   ConsultationAttachment: attachmentSchema,
   ConsultationIntake: intakeSchema,
+  PublicReview: publicReviewSchema,
+  MyReview: myReviewSchema,
+  AdminReview: adminReviewSchema,
+  Notification: notificationSchema,
+  NotificationPreferences: preferencesSchema,
+  RevenueSeries: revenueSeriesSchema,
+  EarningsSeries: earningsSeriesSchema,
 };
 
 /**

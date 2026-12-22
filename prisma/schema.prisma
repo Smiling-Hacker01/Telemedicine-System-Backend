@@ -147,6 +147,18 @@ enum MedicineSystem {
   ALLOPATHIC
 }
 
+/// What an in-app notification is about (Phase 13).
+enum NotificationType {
+  BOOKING_CONFIRMED
+  BOOKING_RECEIVED
+  BOOKING_CANCELLED
+  BOOKING_RESCHEDULED
+  PAYMENT_RECEIPT
+  CONSULTATION_REMINDER
+  VERIFICATION_DECISION
+  PASSWORD_CHANGED
+}
+
 /// Day of a weekly schedule template (Phase 10), in the template's time zone.
 enum Weekday {
   MONDAY
@@ -193,6 +205,10 @@ model User {
   requestedRefunds   Refund[]
   recordedPayouts    Payout[]
   sharedAttachments  ConsultationAttachment[]
+  reviews            Review[]                    @relation("PatientReviews")
+  hiddenReviews      Review[]                    @relation("ReviewModerator")
+  notifications      Notification[]
+  notificationPrefs  NotificationPreference?
 
   @@index([email])
   @@index([role])
@@ -232,7 +248,9 @@ model Doctor {
   consultationFee       Decimal  @db.Decimal(10, 2)
   bio                   String?  @db.Text
   isVerified            Boolean  @default(false)
-  rating                Decimal  @default(5.00) @db.Decimal(3, 2)
+  /// Average of the visible reviews, NULL until the first one (Phase 13).
+  /// Kept by the reviews service; never written anywhere else.
+  rating                Decimal? @db.Decimal(3, 2)
   totalReviews          Int      @default(0)
   createdAt             DateTime @default(now()) @db.Timestamptz(6)
   updatedAt             DateTime @updatedAt @db.Timestamptz(6)
@@ -245,6 +263,7 @@ model Doctor {
   scheduleTemplates    ScheduleTemplate[]
   ledgerEntries        DoctorLedgerEntry[]
   payouts              Payout[]
+  reviews              Review[]
 
   @@index([userId])
   @@index([isVerified])
@@ -364,6 +383,7 @@ model Consultation {
   attachments   ConsultationAttachment[]
   intake        ConsultationIntake?
   callEvents    ConsultationCallEvent[]
+  review        Review?
 
   @@index([patientId, status])
   @@index([doctorId, patientId, scheduledStartTime])
@@ -859,4 +879,74 @@ model Payout {
 
   @@index([doctorId, createdAt])
   @@map("payouts")
+}
+
+/// A patient's review of a completed consultation (Phase 13): one per
+/// consultation, editable for 7 days. A hidden review stays stored but leaves
+/// the doctor's rating and the public listing.
+model Review {
+  id             String    @id @default(uuid()) @db.Uuid
+  consultationId String    @unique @db.Uuid
+  doctorId       String    @db.Uuid
+  patientId      String    @db.Uuid
+  rating         Int       @db.SmallInt
+  comment        String?   @db.VarChar(2000)
+  /// Set when the patient last changed it.
+  editedAt       DateTime? @db.Timestamptz(6)
+  hiddenAt       DateTime? @db.Timestamptz(6)
+  hiddenReason   String?   @db.VarChar(500)
+  hiddenById     String?   @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultationId], references: [id])
+  doctor       Doctor       @relation(fields: [doctorId], references: [id])
+  patient      User         @relation("PatientReviews", fields: [patientId], references: [id])
+  hiddenBy     User?        @relation("ReviewModerator", fields: [hiddenById], references: [id], onDelete: SetNull)
+
+  @@index([doctorId, createdAt])
+  @@index([patientId, createdAt])
+  @@index([hiddenAt, createdAt])
+  @@map("reviews")
+}
+
+/// One in-app notification (Phase 13). `dedupeKey` makes each one happen
+/// once per user, however often its job runs.
+model Notification {
+  id            String           @id @default(uuid()) @db.Uuid
+  userId        String           @db.Uuid
+  type          NotificationType
+  title         String           @db.VarChar(200)
+  body          String           @db.VarChar(1000)
+  /// Ids the client needs to open what it is about; never clinical content.
+  data          Json?
+  dedupeKey     String           @db.VarChar(200)
+  readAt        DateTime?        @db.Timestamptz(6)
+  emailQueuedAt DateTime?        @db.Timestamptz(6)
+  smsQueuedAt   DateTime?        @db.Timestamptz(6)
+  createdAt     DateTime         @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+/// Which optional messages a user wants, and by which channel. In-app
+/// notifications and security emails are always sent.
+model NotificationPreference {
+  userId        String   @id @db.Uuid
+  bookingEmail  Boolean  @default(true)
+  paymentEmail  Boolean  @default(true)
+  reminderEmail Boolean  @default(true)
+  reminderSms   Boolean  @default(false)
+  /// Times in messages are written in this zone; NULL means DEFAULT_TIMEZONE.
+  timeZone      String?  @db.VarChar(64)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
 }

@@ -31,6 +31,10 @@ export interface JobHandlerDeps {
   submitRefund: (refundId: string) => Promise<unknown>;
   issueInvoice: (paymentId: string) => Promise<unknown>;
   sweepPayments: () => Promise<unknown>;
+  dispatchNotification: (
+    event: z.output<(typeof JOB_PAYLOADS)["notifications.dispatch"]>,
+  ) => Promise<unknown>;
+  sweepNotifications: () => Promise<unknown>;
 }
 
 export type JobHandler = (payload: unknown) => Promise<unknown>;
@@ -118,6 +122,14 @@ export function createJobHandlers(deps: JobHandlerDeps): JobHandlers {
     "payments.sweep": async (payload) => {
       parsePayload("payments.sweep", payload);
       return deps.sweepPayments();
+    },
+    "notifications.dispatch": async (payload) => {
+      const event = parsePayload("notifications.dispatch", payload);
+      return permanentOn4xx(() => deps.dispatchNotification(event));
+    },
+    "notifications.sweep": async (payload) => {
+      parsePayload("notifications.sweep", payload);
+      return deps.sweepNotifications();
     },
   };
 }

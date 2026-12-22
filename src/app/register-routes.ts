@@ -17,6 +17,9 @@ import { specialtiesRoutes } from "../modules/specialties/specialties.routes.js"
 import { filesRoutes } from "../modules/files/files.routes.js";
 import { medicinesRoutes } from "../modules/medicines/medicines.routes.js";
 import { doctorEarningsRoutes } from "../modules/payments/money.routes.js";
+import { doctorEarningsSeriesRoutes } from "../modules/admin/insight.routes.js";
+import { reviewsRoutes } from "../modules/reviews/reviews.routes.js";
+import { notificationsRoutes } from "../modules/notifications/notifications.routes.js";
 import { patientsRoutes } from "../modules/patients/patients.routes.js";
 import { adminRoutes } from "../modules/admin/admin.routes.js";
 import { registerHealthAndMetricsRoutes } from "../infrastructure/observability/health.js";
@@ -34,6 +37,10 @@ export async function registerRoutes(app: FastifyInstance) {
       await v1.register(authRoutes, { prefix: "/auth" });
       await v1.register(doctorsRoutes, { prefix: "/doctors" });
       await v1.register(doctorEarningsRoutes, { prefix: "/doctors" });
+      await v1.register(doctorEarningsSeriesRoutes, { prefix: "/doctors" });
+      // Reviews hang off consultations, doctors and themselves (Phase 13).
+      await v1.register(reviewsRoutes);
+      await v1.register(notificationsRoutes, { prefix: "/notifications" });
       await v1.register(availabilityRoutes, { prefix: "/availability" });
       await v1.register(bookingsRoutes, { prefix: "/bookings" });
       await v1.register(consultationsRoutes, { prefix: "/consultations" });

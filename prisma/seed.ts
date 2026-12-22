@@ -70,8 +70,6 @@ async function main() {
       experienceYears: 14,
       consultationFee: 750.0,
       bio: "Senior Ayurvedic physician specializing in holistic gut microbiome restoration, chronic acidity, and classical Panchakarma detoxification protocols.",
-      rating: 4.95,
-      totalReviews: 128,
     },
     {
       email: "dr.ananya@amrutam.co.in",
@@ -82,8 +80,6 @@ async function main() {
       experienceYears: 9,
       consultationFee: 600.0,
       bio: "Specialist in Ayurvedic skin therapies, hormonal balance, lifestyle counseling, and chronic eczema management.",
-      rating: 4.88,
-      totalReviews: 94,
     },
     {
       email: "dr.rajesh@amrutam.co.in",
@@ -94,8 +90,6 @@ async function main() {
       experienceYears: 16,
       consultationFee: 850.0,
       bio: "Expert Ayurvedic orthopedics consultant focusing on arthritis, spondylosis, and herbal pain management without steroid intervention.",
-      rating: 4.92,
-      totalReviews: 210,
     },
   ];
 
@@ -132,8 +126,6 @@ async function main() {
             consultationFee: doc.consultationFee,
             bio: doc.bio,
             isVerified: true,
-            rating: doc.rating,
-            totalReviews: doc.totalReviews,
           },
         },
       },
@@ -368,8 +360,24 @@ async function seedDemoConsultation(
       },
     });
 
+    // The patient's review (Phase 13). A rating comes only from reviews, so
+    // this one review is the doctor's whole rating.
+    await tx.review.create({
+      data: {
+        consultationId: demoConsultation.id,
+        doctorId: demoDoctor.id,
+        patientId,
+        rating: 5,
+        comment: "Clear advice and a diet plan that was easy to follow.",
+      },
+    });
+    await tx.doctor.update({
+      where: { id: demoDoctor.id },
+      data: { rating: 5, totalReviews: 1 },
+    });
+
     console.log(
-      `✓ Seeded Demo Consultation & Encrypted Prescription (${demoConsultation.bookingReference})`,
+      `✓ Seeded Demo Consultation, Encrypted Prescription and Review (${demoConsultation.bookingReference})`,
     );
   });
 }

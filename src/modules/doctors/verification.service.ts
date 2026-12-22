@@ -21,6 +21,7 @@ import { prisma } from "../../config/database.js";
 import { env } from "../../config/environment.js";
 import { auditService } from "../../shared/security/audit.service.js";
 import { invalidateSearchCache } from "../search/search-cache.js";
+import { notificationsService } from "../notifications/notifications.service.js";
 import { sendEmailNotification } from "../../shared/notifications/email-notifier.js";
 import { SNAPSHOT_READ } from "../../shared/db/snapshot.js";
 import {
@@ -461,6 +462,12 @@ export class VerificationService {
       },
       jobId: `verification-approved.${id}`,
     });
+    await notificationsService.queue({
+      kind: "verification.decided",
+      doctorId: request.doctorId,
+      outcome: "APPROVED",
+      ref: id,
+    });
     return this.getForAdmin(id);
   }
 
@@ -502,6 +509,12 @@ export class VerificationService {
       },
       jobId: `verification-rejected.${id}`,
     });
+    await notificationsService.queue({
+      kind: "verification.decided",
+      doctorId: request.doctorId,
+      outcome: "REJECTED",
+      ref: id,
+    });
     return this.getForAdmin(id);
   }
 
@@ -535,6 +548,13 @@ export class VerificationService {
       metadata: { reason: input.reason },
     });
     await invalidateSearchCache("doctor verification revoked");
+    const revokedAt = Date.now();
+    await notificationsService.queue({
+      kind: "verification.decided",
+      doctorId,
+      outcome: "REVOKED",
+      ref: String(revokedAt),
+    });
     await sendEmailNotification({
       to: doctor.user.email,
       template: "doctor-verification-revoked",
@@ -543,7 +563,7 @@ export class VerificationService {
         reason: input.reason,
         requestUrl: appLink("/doctor/verification"),
       },
-      jobId: `verification-revoked.${doctorId}.${Date.now()}`,
+      jobId: `verification-revoked.${doctorId}.${revokedAt}`,
     });
     return prisma.doctor.findUniqueOrThrow({
       where: { id: doctorId },
