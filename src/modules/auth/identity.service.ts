@@ -31,6 +31,7 @@ import {
   type IdentityRepository,
   type TokenUser,
 } from "./identity.repository.js";
+import { notificationsService } from "../notifications/notifications.service.js";
 import { authRepository, type AuthRepository } from "./auth.repository.js";
 import { startSession, type RequestContext } from "./session.js";
 import type { AuthTokens } from "../../shared/types/auth.types.js";
@@ -357,6 +358,7 @@ export class IdentityService {
     await this.notifyPasswordChanged(
       record.user,
       `password-changed.reset.${record.id}`,
+      { userId: record.userId, ref: `reset-${record.id}` },
     );
   }
 
@@ -408,6 +410,7 @@ export class IdentityService {
     await this.notifyPasswordChanged(
       user,
       `password-changed.${userId}.${tokenVersion}`,
+      { userId, ref: `v${tokenVersion}` },
     );
 
     const tokens = await startSession(
@@ -419,10 +422,13 @@ export class IdentityService {
     return { tokens };
   }
 
+  /** The security email (always sent) and the in-app notice (Phase 13). */
   private async notifyPasswordChanged(
     user: Pick<TokenUser, "email" | "profile">,
     jobId: string,
+    inApp: { userId: string; ref: string },
   ) {
+    await notificationsService.queue({ kind: "password.changed", ...inApp });
     await sendEmailNotification({
       to: user.email,
       template: "password-changed",

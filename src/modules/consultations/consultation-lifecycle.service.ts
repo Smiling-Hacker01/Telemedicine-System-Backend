@@ -3,6 +3,7 @@ import {
   ConsultationStatus,
   PaymentStatus,
   Prisma,
+  RefundCause,
   SlotStatus,
   UserRole,
   type AvailabilitySlot,
@@ -11,6 +12,7 @@ import {
 import { invalidateSearchCache } from "../search/search-cache.js";
 import type { RequestMeta } from "../../shared/http/request-meta.js";
 import { prisma } from "../../config/database.js";
+import { notificationsService } from "../notifications/notifications.service.js";
 import { env } from "../../config/environment.js";
 import { logger } from "../../config/logger.js";
 import { auditService } from "../../shared/security/audit.service.js";
@@ -25,7 +27,10 @@ import {
   InvalidStateTransitionError,
   NotFoundError,
 } from "../../shared/errors/app-error.js";
+import { announceConsultationEnded } from "./consultation-events.js";
 import { canCancel, type Actor } from "./state-machine.js";
+import { lockPayment, restatePayment } from "../payments/locked-payment.js";
+import { queueRefund, refundsService } from "../payments/refunds.service.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -40,6 +45,8 @@ export interface CancelOutcome {
   previousStatus: ConsultationStatus;
   slotFreed: boolean;
   refundPending: boolean;
+  /** Send this refund to the provider after the commit (Phase 12). */
+  refundId?: string;
 }
 
 export type { RequestMeta };
@@ -137,8 +144,8 @@ export class ConsultationLifecycleService {
   /**
    * Cancels a consultation whose slot (`lockedSlotId`) the caller has already
    * locked in `tx`. Throws BookingMovedError if it is on another slot now.
-   * Frees a future slot, moves a captured payment to REFUND_PENDING (the
-   * refund itself is Phase 4) and releases the active-slot claim.
+   * Frees a future slot, opens a refund of a captured payment (which then
+   * is REFUND_PENDING) and releases the active-slot claim.
    */
   async cancelLocked(
     tx: Tx,
@@ -173,18 +180,18 @@ export class ConsultationLifecycleService {
     const slotFreed = await this.releaseSlot(tx, c.slot, now);
 
     let refundPending = false;
-    if (c.payment) {
-      await tx.$queryRaw`SELECT id FROM payments WHERE id = ${c.payment.id}::uuid FOR UPDATE`;
-      const payment = await tx.payment.findUniqueOrThrow({
-        where: { id: c.payment.id },
-      });
-      if (payment.status === PaymentStatus.SUCCESS) {
-        await tx.payment.update({
-          where: { id: payment.id },
-          data: { status: PaymentStatus.REFUND_PENDING },
-        });
-        refundPending = true;
-      }
+    let refundId: string | undefined;
+    const payment = c.payment && (await lockPayment(tx, c.payment.id));
+    if (payment?.status === PaymentStatus.SUCCESS) {
+      const refund = await refundsService.openRemaining(
+        tx,
+        payment,
+        RefundCause.CANCELLATION,
+        "Booking cancelled",
+      );
+      refundId = refund?.id;
+      await restatePayment(tx, payment.id);
+      refundPending = true;
     }
 
     return {
@@ -192,6 +199,7 @@ export class ConsultationLifecycleService {
       previousStatus: c.status,
       slotFreed,
       refundPending,
+      refundId,
     };
   }
 
@@ -275,7 +283,9 @@ export class ConsultationLifecycleService {
     );
 
     await this.auditCancellation(outcome, actor, reason, meta);
+    if (outcome.refundId) await queueRefund(outcome.refundId);
     if (outcome.slotFreed) await invalidateSearchCache("slot freed");
+    await announceConsultationEnded(outcome.consultation);
     return outcome.consultation;
   }
 
@@ -311,6 +321,18 @@ export class ConsultationLifecycleService {
         "Unpaid booking expired and its slot was released",
       );
     }
+    // Every cancellation path ends here, so the parties hear of each one
+    // (Phase 13). A doctor never heard of a booking that was never paid.
+    await notificationsService.queue({
+      kind: "booking.cancelled",
+      consultationId: outcome.consultation.id,
+      notifyDoctor:
+        outcome.previousStatus !== ConsultationStatus.PENDING_PAYMENT,
+    });
+    await notificationsService.cancelReminders(
+      outcome.consultation.id,
+      outcome.consultation.scheduledStartTime,
+    );
   }
 }
 

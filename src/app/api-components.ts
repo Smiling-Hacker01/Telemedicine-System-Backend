@@ -24,17 +24,54 @@ import {
   patientSummarySchema,
   paymentSummarySchema,
 } from "../modules/consultations/consultations.dto.js";
+import {
+  attachmentSchema,
+  intakeSchema,
+} from "../modules/consultations/records.routes.js";
+import { roomAccessSchema } from "../modules/video/video.routes.js";
+import {
+  chatTicketSchema,
+  messageSchema,
+} from "../modules/chat/chat.schemas.js";
 import { slotSchema } from "../modules/availability/availability.dto.js";
 import { scheduleTemplateSchema } from "../modules/availability/templates.dto.js";
 import { doctorSearchCardSchema } from "../modules/search/search.dto.js";
 import { specialtySchema } from "../modules/specialties/specialties.service.js";
 import {
+  adminPaymentRecordSchema,
+  adminRefundSchema,
   consultationPaymentSchema,
+  disputeSchema,
+  doctorBalanceSchema,
+  earningsSummarySchema,
   initiatedPaymentSchema,
+  invoiceSchema,
+  ledgerEntrySchema,
+  paymentRecordSchema,
+  payoutSchema,
+  refundSchema,
   webhookAckSchema,
 } from "../modules/payments/payments.dto.js";
-import { prescriptionSchema } from "../modules/prescriptions/prescriptions.dto.js";
+import { medicineSchema } from "../modules/medicines/medicines.routes.js";
+import {
+  prescriptionEntrySchema,
+  prescriptionSchema,
+  prescriptionVerificationSchema,
+} from "../modules/prescriptions/prescriptions.dto.js";
 import { auditLogSchema, dashboardSchema } from "../modules/admin/admin.dto.js";
+import {
+  earningsSeriesSchema,
+  revenueSeriesSchema,
+} from "../modules/admin/insight.routes.js";
+import {
+  adminReviewSchema,
+  myReviewSchema,
+  publicReviewSchema,
+} from "../modules/reviews/reviews.dto.js";
+import {
+  notificationSchema,
+  preferencesSchema,
+} from "../modules/notifications/notifications.routes.js";
 import {
   downloadLinkSchema,
   fileSchema,
@@ -63,6 +100,19 @@ export const apiComponentSchemas: Record<string, ZodType> = {
   ConsultationPayment: consultationPaymentSchema,
   WebhookAck: webhookAckSchema,
   Prescription: prescriptionSchema,
+  PrescriptionEntry: prescriptionEntrySchema,
+  PrescriptionVerification: prescriptionVerificationSchema,
+  Medicine: medicineSchema,
+  Refund: refundSchema,
+  AdminRefund: adminRefundSchema,
+  PaymentRecord: paymentRecordSchema,
+  AdminPaymentRecord: adminPaymentRecordSchema,
+  Invoice: invoiceSchema,
+  Dispute: disputeSchema,
+  LedgerEntry: ledgerEntrySchema,
+  EarningsSummary: earningsSummarySchema,
+  Payout: payoutSchema,
+  DoctorBalance: doctorBalanceSchema,
   AuditLog: auditLogSchema,
   Dashboard: dashboardSchema,
   SessionUser: sessionUserSchema,
@@ -71,6 +121,18 @@ export const apiComponentSchemas: Record<string, ZodType> = {
   File: fileSchema,
   PresignedUpload: presignedUploadSchema,
   DownloadLink: downloadLinkSchema,
+  RoomAccess: roomAccessSchema,
+  ChatTicket: chatTicketSchema,
+  ChatMessage: messageSchema,
+  ConsultationAttachment: attachmentSchema,
+  ConsultationIntake: intakeSchema,
+  PublicReview: publicReviewSchema,
+  MyReview: myReviewSchema,
+  AdminReview: adminReviewSchema,
+  Notification: notificationSchema,
+  NotificationPreferences: preferencesSchema,
+  RevenueSeries: revenueSeriesSchema,
+  EarningsSeries: earningsSeriesSchema,
 };
 
 /**

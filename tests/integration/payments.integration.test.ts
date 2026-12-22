@@ -494,9 +494,10 @@ describe("Phase 4 — payments", () => {
       expect(ok.json().status).toBe("REFUND_PROCESSED");
       const s = await state(pending.consultation.id);
       expect(s.payment.status).toBe(PaymentStatus.REFUNDED);
-      expect(s.payment.metadata).toMatchObject({
-        refundTransactionId: refundId,
-      });
+      expect(s.payment.refundedAmount.equals(s.payment.amount)).toBe(true);
+      expect(
+        await prisma.refund.findMany({ where: { paymentId: s.payment.id } }),
+      ).toMatchObject([{ providerRefundId: refundId, status: "PROCESSED" }]);
       expect(
         (await send(event("refund.processed", pending.consultation.id))).json()
           .status,

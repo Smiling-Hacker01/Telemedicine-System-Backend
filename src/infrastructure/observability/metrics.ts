@@ -27,6 +27,16 @@ export const paymentTransactionsCounter = new client.Counter({
   labelNames: ["status", "provider"],
 });
 
+export const chatConnectionsGauge = new client.Gauge({
+  name: "amrutam_chat_connections",
+  help: "Open consultation chat sockets on this instance",
+});
+
+export const chatMessagesCounter = new client.Counter({
+  name: "amrutam_chat_messages_total",
+  help: "Total number of consultation chat messages stored",
+});
+
 export const prometheusRegistry = client.register;
 
 /** The `route` label for a request whose URL matched no route (QA-48). */

@@ -7,6 +7,8 @@ import type { Redis } from "ioredis";
 import { logger } from "../../config/logger.js";
 import {
   FILES_CLEANUP_INTERVAL_SEC,
+  NOTIFICATIONS_SWEEP_INTERVAL_SEC,
+  PAYMENTS_SWEEP_INTERVAL_SEC,
   SLOT_GENERATION_INTERVAL_SEC,
   TOKENS_CLEANUP_INTERVAL_SEC,
   JOB_QUEUE,
@@ -100,6 +102,8 @@ export interface RecurringJobSettings {
   filesCleanupSec?: number;
   tokensCleanupSec?: number;
   slotGenerationSec?: number;
+  paymentsSweepSec?: number;
+  notificationsSweepSec?: number;
 }
 
 /**
@@ -141,5 +145,21 @@ export async function scheduleRecurringJobs(
         (settings.slotGenerationSec ?? SLOT_GENERATION_INTERVAL_SEC) * 1000,
     },
     { name: "availability.generate", data: {}, opts: once },
+  );
+  await queue.upsertJobScheduler(
+    "payments.sweep",
+    {
+      every: (settings.paymentsSweepSec ?? PAYMENTS_SWEEP_INTERVAL_SEC) * 1000,
+    },
+    { name: "payments.sweep", data: {}, opts: once },
+  );
+  await queue.upsertJobScheduler(
+    "notifications.sweep",
+    {
+      every:
+        (settings.notificationsSweepSec ?? NOTIFICATIONS_SWEEP_INTERVAL_SEC) *
+        1000,
+    },
+    { name: "notifications.sweep", data: {}, opts: once },
   );
 }

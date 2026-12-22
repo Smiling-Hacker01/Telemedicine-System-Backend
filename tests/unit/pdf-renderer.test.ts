@@ -9,28 +9,7 @@ import {
   scriptRuns,
   type PdfDocumentSpec,
 } from "../../src/infrastructure/pdf/pdf-renderer.js";
-
-async function extractText(
-  pdf: Buffer,
-): Promise<{ pages: number; text: string; title: unknown }> {
-  const pdfjs = await import("pdfjs-dist/legacy/build/pdf.mjs");
-  const task = pdfjs.getDocument({
-    data: new Uint8Array(pdf),
-    useSystemFonts: false,
-  });
-  const doc = await task.promise;
-  let text = "";
-  for (let i = 1; i <= doc.numPages; i++) {
-    const page = await doc.getPage(i);
-    const content = await page.getTextContent();
-    text +=
-      content.items.map((it) => ("str" in it ? it.str : "")).join("") + "\n";
-  }
-  const meta = await doc.getMetadata();
-  const pages = doc.numPages;
-  await task.destroy();
-  return { pages, text, title: (meta.info as { Title?: unknown }).Title };
-}
+import { extractText } from "../helpers/pdf.js";
 
 const spec: PdfDocumentSpec = {
   title: "Prescription / पर्चा",

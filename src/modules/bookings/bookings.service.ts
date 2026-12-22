@@ -6,6 +6,7 @@ import {
 } from "./bookings.repository.js";
 import { auditService } from "../../shared/security/audit.service.js";
 import { invalidateSearchCache } from "../search/search-cache.js";
+import { notificationsService } from "../notifications/notifications.service.js";
 import { consultationBookingsCounter } from "../../infrastructure/observability/metrics.js";
 import {
   NotFoundError,
@@ -242,6 +243,16 @@ export class BookingsService {
       toSlotId: moved.to.slotId,
       toStartTime: moved.to.startTime.toISOString(),
       rescheduleCount: moved.rescheduleCount,
+    });
+    await notificationsService.cancelReminders(bookingId, moved.from.startTime);
+    await notificationsService.queue({
+      kind: "booking.rescheduled",
+      consultationId: bookingId,
+      startsAt: moved.to.startTime.toISOString(),
+    });
+    await notificationsService.scheduleReminders({
+      id: bookingId,
+      scheduledStartTime: moved.to.startTime,
     });
     return this.repo.findByIdOrThrow(bookingId);
   }

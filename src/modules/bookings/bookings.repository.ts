@@ -156,7 +156,8 @@ export class BookingsRepository {
         consultationType: params.consultationType,
         scheduledStartTime: slot.startTime,
         scheduledEndTime: slot.endTime,
-        meetingLink: `https://meet.amrutam.co.in/room/${bookingReference}`,
+        // The page in the web app that joins the call or chat (Phase 11).
+        meetingLink: `${env.APP_PUBLIC_URL}/consultations/${consultationId}`,
         // QA-39: encrypted at rest.
         notes: sealNote(params.notes),
         payment: {

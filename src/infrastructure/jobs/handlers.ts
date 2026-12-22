@@ -27,6 +27,14 @@ export interface JobHandlerDeps {
   cleanupExpiredUploads: () => Promise<unknown>;
   cleanupStaleTokens: () => Promise<unknown>;
   generateSlots: () => Promise<unknown>;
+  closeVideoRoom: (consultationId: string) => Promise<unknown>;
+  submitRefund: (refundId: string) => Promise<unknown>;
+  issueInvoice: (paymentId: string) => Promise<unknown>;
+  sweepPayments: () => Promise<unknown>;
+  dispatchNotification: (
+    event: z.output<(typeof JOB_PAYLOADS)["notifications.dispatch"]>,
+  ) => Promise<unknown>;
+  sweepNotifications: () => Promise<unknown>;
 }
 
 export type JobHandler = (payload: unknown) => Promise<unknown>;
@@ -98,6 +106,30 @@ export function createJobHandlers(deps: JobHandlerDeps): JobHandlers {
     "availability.generate": async (payload) => {
       parsePayload("availability.generate", payload);
       return deps.generateSlots();
+    },
+    "video.room.close": async (payload) => {
+      const job = parsePayload("video.room.close", payload);
+      return deps.closeVideoRoom(job.consultationId);
+    },
+    "payments.refund": async (payload) => {
+      const job = parsePayload("payments.refund", payload);
+      return deps.submitRefund(job.refundId);
+    },
+    "payments.invoice": async (payload) => {
+      const job = parsePayload("payments.invoice", payload);
+      await deps.issueInvoice(job.paymentId);
+    },
+    "payments.sweep": async (payload) => {
+      parsePayload("payments.sweep", payload);
+      return deps.sweepPayments();
+    },
+    "notifications.dispatch": async (payload) => {
+      const event = parsePayload("notifications.dispatch", payload);
+      return permanentOn4xx(() => deps.dispatchNotification(event));
+    },
+    "notifications.sweep": async (payload) => {
+      parsePayload("notifications.sweep", payload);
+      return deps.sweepNotifications();
     },
   };
 }
