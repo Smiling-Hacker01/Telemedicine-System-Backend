@@ -201,6 +201,7 @@ The application will start with the following endpoints:
 | `API_PUBLIC_URL` | This API as phones reach it, for the QR code on prescriptions (https in production) | `http://localhost:3000` |
 | `PLATFORM_FEE_PERCENT` | The platform's share of each consultation | `20` |
 | `INVOICE_SELLER_NAME` / `INVOICE_SELLER_ADDRESS` / `INVOICE_GSTIN` / `INVOICE_SAC_CODE` / `INVOICE_GST_PERCENT` | What invoices show; a GST rate above 0 needs a GSTIN | `Amrutam` / none / none / `999312` / `0` |
+| `NOTIFICATION_RETENTION_DAYS` | In-app notifications are deleted after this many days (30-3650) | `180` |
 
 ---
 
@@ -210,7 +211,7 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 
 1. `users`: Credentials, user role (`PATIENT`, `DOCTOR`, `ADMIN`), account lockout counters, MFA flags.
 2. `profiles`: Demographics, contact information, blood group.
-3. `doctors`: Medical licenses, verified status, specialties array, consultation fees, ratings.
+3. `doctors`: Medical licenses, verified status, specialties array, consultation fees, rating (the average of visible reviews, `NULL` until the first) and review count.
 4. `availability_slots`: Slot start and end timestamps, status (`AVAILABLE`, `HELD`, `BOOKED`, `CANCELLED`).
 5. `consultations`: Booking reference (`AMR-YYYYMMDD-XXXXXXXX`), status lifecycle, payment deadline (`paymentDueAt`), video meeting room URL, encrypted patient `notes` and doctor `clinicalNotes`. A slot keeps its full booking history; the unique `activeSlotId` allows at most one active booking per slot.
 6. `prescriptions`: Encrypted diagnosis, medications and advice; HMAC signature with its `signatureVersion` (v2); one row per version (`supersedesId`), with the doctor's name and licence number at the time.
@@ -221,6 +222,7 @@ The database comprises 8 core business tables plus tables for idempotency, refre
   `schedule_templates` (doctors' weekly hours) and `specialties` (the search catalogue) (Phase 10).
   `user_tokens` (hashed emailed tokens), `password_history` and `doctor_verification_requests` (Phase 9).
   `refunds`, `disputes`, `invoices` (with `invoice_counters`), `doctor_ledger_entries`, `payouts` and `medicines` (Phase 12).
+  `reviews`, `notifications` and `notification_preferences` (Phase 13).
   `payment_webhook_events`: every verified provider event by `eventId`, so a redelivered event is applied at most once.
 
 **Upgrading data written before Phase 5:** after `npm run db:migrate:deploy`, run `npx tsx scripts/migrations/encrypt-consultation-notes.ts` once to encrypt existing consultation notes. It is idempotent and safe to re-run; exit code 2 means some rows changed during the run (run it again). Prescriptions issued before Phase 5 keep their old signature and read as `signatureValid: false`.
@@ -247,7 +249,8 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 | `/api/v1/prescriptions`| Prescription issuance, amendments (`/:id/amendments`, issuing doctor, 7 days), the latest version with its history, the patient's list (`/my`), the printed PDF (`/:id/pdf`) with a QR code to the public check (`/verify/:id/:digest`). Medicine search at `/api/v1/medicines`. | **AES-256-GCM encrypted PHI**; HMAC signature v2 under a dedicated key, verified on every read; tampered data is `409 PRESCRIPTION_INTEGRITY_FAILURE`; reads audited; BOLA access control. |
 | `/api/v1/payments` | Payment initiation (patient), status polling (`/consultation/:consultationId`), webhook (`/payments/webhook`), non-production sandbox (`/sandbox/:paymentId/complete`), the patient's history (`/my`) and invoice (`/consultation/:consultationId/invoice`). Doctors: `/doctors/me/earnings` and `/me/payouts`. Admins: `/admin/payments` (refunds), `/admin/disputes`, `/admin/payouts`. | **HMAC-SHA256 over the raw body with a timestamp (replay window)**; event dedup by `eventId`; payment state machine; exact amount and currency check; a late payment on a cancelled booking becomes a refund. |
 | `/api/v1/search` | Search verified doctors by specialty (case-insensitive), rating, fee range, and available date (a day in `tz`, from now on); each result shows the doctor's `nextAvailableSlot`. The specialties catalogue is at `/api/v1/specialties`. | Versioned Redis cache, invalidated by every doctor and slot change; works without Redis; stable paging. |
-| `/api/v1/admin` | Platform KPI analytics, audit logs (filters: action, resource, actor, outcome, `from`/`to`), doctor list (`/doctors?verified=&q=`), verification queue (`/verification-requests`: approve, reject; `/doctors/:id/revoke-verification`), user management (`/users`: search, deactivate, activate, unlock, reset MFA), any doctor by id (`/doctors/:id`), all bookings (`/bookings?status=&doctorId=&patientId=&from=&to=`). | Strict `ADMIN` role and an MFA-verified session; no notes in booking lists; zero plaintext PHI in audit logs. |
+| `/api/v1/reviews`, `/api/v1/notifications` | Reviews: write one for a completed consultation (`POST /consultations/:id/review`), change it for 7 days (`PATCH /reviews/:id`), your own (`/reviews/mine`), a doctor's (`GET /doctors/:id/reviews`, public). Notifications: the inbox (`/notifications`, `unread-count`, `:id/read`, `read-all`) and `preferences`. Doctors: earnings over time (`/doctors/me/earnings/timeseries`). | One review per consultation; the rating is recounted under a per-doctor lock; the public sees a first name and an initial only. Each notification is sent once, whatever retries; reminders for cancelled or moved bookings are dropped. |
+| `/api/v1/admin` | Platform KPI analytics and a time series (`/analytics/timeseries`), audit logs (filters: action, resource, actor, outcome, `from`/`to`) and their CSV export (`/audit-logs/export`, streamed), review moderation (`/reviews`, hide, unhide), doctor list (`/doctors?verified=&q=`), verification queue (`/verification-requests`: approve, reject; `/doctors/:id/revoke-verification`), user management (`/users`: search, deactivate, activate, unlock, reset MFA), any doctor by id (`/doctors/:id`), all bookings (`/bookings?status=&doctorId=&patientId=&from=&to=`). | Strict `ADMIN` role and an MFA-verified session; no notes in booking lists; zero plaintext PHI in audit logs. |
 
 ---
 

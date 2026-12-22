@@ -447,7 +447,7 @@ Edge cases: rescheduling to a slot taken by someone else at the same moment (con
 - **Search cards:** `nextAvailableSlot` (first open slot from now, or on `availableDate`) comes from one `LATERAL` query. Search results are now cached for at most 60 seconds, and never past the start of a slot they show.
 - **Found on the way (fixed), P10-01:** a doctor deactivated by an administrator stayed in search and could still be booked. Deactivated doctors are now off the public site, and booking one is `409 DOCTOR_UNAVAILABLE`. Existing bookings are left for an administrator to cancel.
 - **Found on the way (fixed), P10-02:** the typecheck never covered `tests/`, because `tsconfig.json` excludes that folder. `npm run typecheck`, which CI runs, now uses `tsconfig.test.json`; the 10 type errors it found in earlier tests are fixed. None hid a failing test.
-- **Not included:** emails or notifications about a reschedule. Booking notifications are Phase 13.
+- **Not included:** emails or notifications about a reschedule. Booking notifications are Phase 13 (done there: the patient is emailed and both parties get an in-app notice).
 
 ### Phase 11: Consultation delivery
 
@@ -508,6 +508,26 @@ Edge cases: a partial refund that would exceed the amount paid → 400; a duplic
 - **Admin insight:** revenue and bookings time series (`GET /admin/analytics/timeseries?from&to&interval=day|week|month`, computed with `date_trunc`, timezone-aware), audit-log export as streamed CSV with date-range and outcome filters, plus a doctor earnings dashboard.
 
 Edge cases: reviewing a consultation that isn't completed → 409; a second review → 409; a reminder for a consultation cancelled after the job was queued → the job is a no-op; a CSV export of 100k rows streams without loading everything into memory (memory-bound test); time-series empty buckets are zero-filled.
+
+**As built (Phase 13):**
+
+- **Reviews:** `POST /consultations/:id/review` (the consultation's patient, only when `COMPLETED`: `409 REVIEW_NOT_ALLOWED`; once: `409 REVIEW_EXISTS`, also for the loser of a race), `PATCH /reviews/:id` (the author, for 7 days: `409 REVIEW_EDIT_WINDOW_CLOSED`; not once hidden: `409 REVIEW_HIDDEN`; someone else's is a 404), `GET /reviews/mine`, and the public `GET /doctors/:id/reviews` (newest first; first name and last initial, no patient id; an unverified doctor's are a 404 like the profile). Ratings 1–5; comments up to 2000 characters, line breaks kept, other control characters refused.
+- **The rating:** `Doctor.rating` is now the average of the visible reviews (2 places) and `NULL` until the first one; `totalReviews` counts the visible ones. Every create, edit, hide and show recounts in the same transaction, after a transaction-scoped advisory lock per doctor, so concurrent reviews can't leave a stale average (tested with 8 at once). Under that lock a second review of the same consultation is found before the insert, so the ordinary `409 REVIEW_EXISTS` never logs a database error; the unique index stays the guarantee for a writer that skips the lock (tested). A check constraint keeps `rating` null exactly when there are no reviews. Search's `rating_desc` puts unrated doctors last.
+- **Audit finding fixed:** every doctor showed a 5.00 rating they never earned (the column default), and the seed claimed 128, 94 and 210 reviews that did not exist. The migration clears them; the seed now writes one real review.
+- **Moderation:** `GET /admin/reviews?hidden=&doctorId=&rating=`, `POST /admin/reviews/:id/hide` (reason required) and `/unhide`. A hidden review keeps its text, leaves the rating and the public list, and its author sees that it was hidden and why. Repeating a hide or show changes nothing and is audited once.
+- **Notifications:** a request that causes one only queues an event (`notifications.dispatch`, one job per event). The worker reads the record as it is then, writes an in-app notification per recipient (unique per user and `dedupeKey`), and queues the email or SMS the recipient wants, at most once (`emailQueuedAt`, `smsQueuedAt`), so retries and the sweep never send twice. Deactivated users get nothing.
+  - Booking confirmed (patient: in-app and email; doctor: in-app "New booking"), on payment or an admin's override.
+  - Payment receipt (patient: in-app and email).
+  - Cancelled (both parties, in-app and email, the patient's mentioning a refund; for a booking never paid, only the patient).
+  - Moved (patient: in-app and email; doctor: in-app).
+  - Reminders 24 hours and 1 hour before the start, to both parties (in-app, email, and SMS to whoever asked for it, without names): delayed jobs. A cancellation or reschedule removes them from the queue, and one that runs anyway sees the booking changed and does nothing. A booking made less than a day ahead gets only the 1-hour one; within the hour, none.
+  - Verification decisions and password changes: an in-app notice besides the existing email.
+- **Preferences:** `GET`/`PATCH /notifications/preferences`: booking, payment and reminder emails (on by default), reminder SMS (off; needs a phone number, else 422) and the time zone that times in messages are written in. In-app notices and security emails can't be turned off.
+- **Inbox:** `GET /notifications?unread=`, `GET /notifications/unread-count`, `POST /notifications/:id/read` (keeps the first read time; someone else's is a 404) and `POST /notifications/read-all`. Notices older than `NOTIFICATION_RETENTION_DAYS` (180) are deleted.
+- **Sweep:** `notifications.sweep` every 10 minutes re-plans the reminders of bookings in the next day (a reminder that is at most 30 minutes late still goes), queues receipts and confirmations for payments of the last day that have none, and deletes old notices in batches.
+- **Admin time series:** `GET /admin/analytics/timeseries?from&to&interval=day|week|month&timeZone`: bookings (made, and of those completed or cancelled), payments, gross, refunded, disputes lost and net revenue per bucket, with totals. Money counts when it moves (paid, refund settled, dispute decided). Buckets are calendar days, weeks from Monday or months of the time zone, zero-filled, correct across daylight saving; at most 366 days, 262 weeks or 120 months per request.
+- **Doctor earnings dashboard:** `GET /doctors/me/earnings/timeseries`, the same buckets over the doctor's ledger: consultations, earned, reversed, net.
+- **Audit export:** `GET /admin/audit-logs/export?from&to&outcome&action&resourceType&actorId` streams CSV (RFC 4180, a formula-looking cell gets a leading apostrophe), 1000 rows per query, paged by `(timestamp, id)` at full precision so rows that share a timestamp are neither repeated nor skipped; at most 366 days; 10 a minute; the export itself is audited (`ADMIN_AUDIT_LOG_EXPORTED`). Tested with 100,000 rows over a real socket: the first bytes arrive before the 25th page is read.
 
 ---
 
@@ -609,6 +629,9 @@ An **injectable clock** (`src/shared/time/clock.ts`) is introduced in Phase 3 so
 | `GET /prescriptions/consultation/:id` returns `{ prescription, history }`; prescriptions carry `doctorName`, `supersedesId` and `amendmentReason` | 12 |
 | New `GET /prescriptions/my`, `/prescriptions/:id/pdf`, `/prescriptions/verify/:id/:signatureDigest`, `POST /prescriptions/:id/amendments`, `GET /medicines`, `GET /payments/my`, `GET /payments/consultation/:id/invoice`, `/doctors/me/earnings`, `/doctors/me/payouts` and the admin payment, refund, dispute and payout routes. New codes `AMENDMENT_WINDOW_CLOSED`, `PRESCRIPTION_SUPERSEDED`, `PAYMENT_NOT_REFUNDABLE`, `INVOICE_NOT_READY` (409), `PAYOUT_MISMATCH` (409) | 12 |
 | `PAYMENT_PROVIDER=razorpay` with `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`; new `API_PUBLIC_URL` (https in production), `PLATFORM_FEE_PERCENT`, `INVOICE_*` | 12 |
+| A doctor's `rating` is `null` until their first review (was `"5.00"` for everyone) and `totalReviews` counts visible reviews; search's `rating_desc` lists unrated doctors last, and `minRating` leaves them out | 13 |
+| New `POST /consultations/:id/review`, `PATCH /reviews/:id`, `GET /reviews/mine`, `GET /doctors/:id/reviews`, `/notifications` (list, `unread-count`, `:id/read`, `read-all`, `preferences`), `GET /doctors/me/earnings/timeseries`, and for admins `/admin/reviews` (list, hide, unhide), `GET /admin/analytics/timeseries` and `GET /admin/audit-logs/export` (CSV). New codes `REVIEW_NOT_ALLOWED`, `REVIEW_EXISTS`, `REVIEW_EDIT_WINDOW_CLOSED`, `REVIEW_HIDDEN` (409) | 13 |
+| Patients now get booking, receipt, reschedule, cancellation and reminder emails (and reminder SMS if they turn it on); new env `NOTIFICATION_RETENTION_DAYS` | 13 |
 
 ---
 
