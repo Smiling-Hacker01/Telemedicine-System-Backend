@@ -43,7 +43,13 @@ enum PaymentStatus {
   PENDING
   SUCCESS
   FAILED
+  REFUND_PENDING
   REFUNDED
+}
+
+enum IdempotencyStatus {
+  IN_PROGRESS
+  COMPLETED
 }
 
 enum AuditOutcome {
@@ -51,26 +57,158 @@ enum AuditOutcome {
   FAILURE
 }
 
-model User {
-  id                  String     @id @default(uuid()) @db.Uuid
-  email               String     @unique @db.VarChar(255)
-  passwordHash        String     @db.VarChar(255)
-  role                UserRole   @default(PATIENT)
-  isActive            Boolean    @default(true)
-  isEmailVerified     Boolean    @default(false)
-  mfaEnabled          Boolean    @default(false)
-  mfaSecret           String?    @db.Text
-  mfaRecoveryCodes    String[]   @default([])
-  failedLoginAttempts Int        @default(0)
-  lockedUntil         DateTime?  @db.Timestamptz(6)
-  createdAt           DateTime   @default(now()) @db.Timestamptz(6)
-  updatedAt           DateTime   @updatedAt @db.Timestamptz(6)
+/// Lifecycle of an uploaded file (Phase 8).
+enum FileStatus {
+  /// Upload URL issued; the bytes may or may not have arrived.
+  PENDING
+  /// Bytes checked (size and magic bytes) and usable.
+  READY
+  /// Bytes failed the checks; the object was deleted.
+  REJECTED
+  /// Never completed in time; the object (if any) was deleted.
+  EXPIRED
+}
 
-  profile             Profile?
-  doctor              Doctor?
-  consultations       Consultation[] @relation("PatientConsultations")
-  prescriptions       Prescription[] @relation("PatientPrescriptions")
-  auditLogs           AuditLog[]     @relation("UserAuditLogs")
+/// Self-described gender on a patient profile (Phase 9).
+enum Gender {
+  MALE
+  FEMALE
+  OTHER
+  PREFER_NOT_TO_SAY
+}
+
+/// ABO/Rh blood group on a patient profile (Phase 9).
+enum BloodGroup {
+  A_POSITIVE
+  A_NEGATIVE
+  B_POSITIVE
+  B_NEGATIVE
+  AB_POSITIVE
+  AB_NEGATIVE
+  O_POSITIVE
+  O_NEGATIVE
+}
+
+/// What a single-use emailed token proves (Phase 9).
+enum UserTokenPurpose {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+/// Lifecycle of a doctor's credential review (Phase 9, decision D1).
+enum VerificationRequestStatus {
+  /// Being filled in by the doctor; editable.
+  DRAFT
+  /// Waiting for an administrator; frozen.
+  SUBMITTED
+  /// Accepted: the doctor holds the verified badge.
+  APPROVED
+  /// Refused with a reason; the doctor may start a new request.
+  REJECTED
+}
+
+/// Why money goes back to a patient (Phase 12).
+enum RefundCause {
+  /// The booking was cancelled after it was paid.
+  CANCELLATION
+  /// The money arrived after the booking had already ended.
+  LATE_PAYMENT
+  /// An administrator decided it.
+  ADMIN
+}
+
+enum RefundStatus {
+  /// Recorded; sent to the provider once providerRefundId is set.
+  PENDING
+  PROCESSED
+  /// The provider refused it. Never retried by itself: an administrator decides.
+  FAILED
+}
+
+/// A chargeback: the patient's bank takes the money back unless we win.
+enum DisputeStatus {
+  OPEN
+  UNDER_REVIEW
+  WON
+  LOST
+  /// Ended without a decision (withdrawn); nothing was taken.
+  CLOSED
+}
+
+enum LedgerEntryType {
+  /// The doctor's share of a paid consultation that took place.
+  EARNING
+  /// Takes back a share after a refund or a lost dispute (negative amounts).
+  REVERSAL
+}
+
+enum MedicineSystem {
+  AYURVEDIC
+  ALLOPATHIC
+}
+
+/// What an in-app notification is about (Phase 13).
+enum NotificationType {
+  BOOKING_CONFIRMED
+  BOOKING_RECEIVED
+  BOOKING_CANCELLED
+  BOOKING_RESCHEDULED
+  PAYMENT_RECEIPT
+  CONSULTATION_REMINDER
+  VERIFICATION_DECISION
+  PASSWORD_CHANGED
+}
+
+/// Day of a weekly schedule template (Phase 10), in the template's time zone.
+enum Weekday {
+  MONDAY
+  TUESDAY
+  WEDNESDAY
+  THURSDAY
+  FRIDAY
+  SATURDAY
+  SUNDAY
+}
+
+model User {
+  id                  String    @id @default(uuid()) @db.Uuid
+  email               String    @unique @db.VarChar(255)
+  passwordHash        String    @db.VarChar(255)
+  role                UserRole  @default(PATIENT)
+  isActive            Boolean   @default(true)
+  isEmailVerified     Boolean   @default(false)
+  mfaEnabled          Boolean   @default(false)
+  mfaSecret           String?   @db.Text
+  /// Encrypted TOTP secret awaiting confirmation via /auth/mfa/verify.
+  mfaPendingSecret    String?   @db.Text
+  /// SHA-256 hex digests of the unused recovery codes (never plaintext).
+  mfaRecoveryCodes    String[]  @default([])
+  /// Bumped to invalidate every access token issued before (logout-all).
+  tokenVersion        Int       @default(0)
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime? @db.Timestamptz(6)
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
+
+  profile            Profile?
+  doctor             Doctor?
+  consultations      Consultation[]              @relation("PatientConsultations")
+  prescriptions      Prescription[]              @relation("PatientPrescriptions")
+  auditLogs          AuditLog[]                  @relation("UserAuditLogs")
+  refreshTokens      RefreshToken[]
+  idempotencyRecords IdempotencyRecord[]
+  fileUploads        FileUpload[]
+  userTokens         UserToken[]
+  passwordHistory    PasswordHistory[]
+  reviewedRequests   DoctorVerificationRequest[] @relation("VerificationReviewer")
+  sentMessages       ConsultationMessage[]
+  requestedRefunds   Refund[]
+  recordedPayouts    Payout[]
+  sharedAttachments  ConsultationAttachment[]
+  reviews            Review[]                    @relation("PatientReviews")
+  hiddenReviews      Review[]                    @relation("ReviewModerator")
+  notifications      Notification[]
+  notificationPrefs  NotificationPreference?
 
   @@index([email])
   @@index([role])
@@ -78,140 +216,247 @@ model User {
 }
 
 model Profile {
-  id               String    @id @default(uuid()) @db.Uuid
-  userId           String    @unique @db.Uuid
-  firstName        String    @db.VarChar(100)
-  lastName         String    @db.VarChar(100)
-  phone            String?   @db.VarChar(20)
-  dateOfBirth      DateTime? @db.Date
-  gender           String?   @db.VarChar(20)
-  bloodGroup       String?   @db.VarChar(10)
-  address          String?   @db.Text
-  emergencyContact String?   @db.VarChar(50)
-  createdAt        DateTime  @default(now()) @db.Timestamptz(6)
-  updatedAt        DateTime  @updatedAt @db.Timestamptz(6)
+  id                    String      @id @default(uuid()) @db.Uuid
+  userId                String      @unique @db.Uuid
+  firstName             String      @db.VarChar(100)
+  lastName              String      @db.VarChar(100)
+  phone                 String?     @db.VarChar(20)
+  dateOfBirth           DateTime?   @db.Date
+  gender                Gender?
+  bloodGroup            BloodGroup?
+  address               String?     @db.VarChar(500)
+  emergencyContactName  String?     @db.VarChar(100)
+  emergencyContactPhone String?     @db.VarChar(20)
+  createdAt             DateTime    @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime    @updatedAt @db.Timestamptz(6)
 
-  user             User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
   @@map("profiles")
 }
 
 model Doctor {
-  id               String             @id @default(uuid()) @db.Uuid
-  userId           String             @unique @db.Uuid
-  licenseNumber    String             @unique @db.VarChar(100)
-  specialties      String[]
-  experienceYears  Int                @default(0)
-  consultationFee  Decimal            @db.Decimal(10, 2)
-  bio              String?            @db.Text
-  isVerified       Boolean            @default(false)
-  rating           Decimal            @default(5.00) @db.Decimal(3, 2)
-  totalReviews     Int                @default(0)
-  createdAt        DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt        DateTime           @updatedAt @db.Timestamptz(6)
+  id                    String   @id @default(uuid()) @db.Uuid
+  userId                String   @unique @db.Uuid
+  licenseNumber         String   @unique @db.VarChar(100)
+  specialties           String[]
+  /// lower(trim()) of `specialties`, maintained by a database trigger (QA-32d);
+  /// never written by the application. Case-insensitive search uses it.
+  specialtiesNormalized String[] @default([])
+  experienceYears       Int      @default(0)
+  consultationFee       Decimal  @db.Decimal(10, 2)
+  bio                   String?  @db.Text
+  isVerified            Boolean  @default(false)
+  /// Average of the visible reviews, NULL until the first one (Phase 13).
+  /// Kept by the reviews service; never written anywhere else.
+  rating                Decimal? @db.Decimal(3, 2)
+  totalReviews          Int      @default(0)
+  createdAt             DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt             DateTime @updatedAt @db.Timestamptz(6)
 
-  user             User               @relation(fields: [userId], references: [id], onDelete: Cascade)
-  availabilitySlots AvailabilitySlot[]
-  consultations    Consultation[]     @relation("DoctorConsultations")
-  prescriptions    Prescription[]     @relation("DoctorPrescriptions")
+  user                 User                        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  availabilitySlots    AvailabilitySlot[]
+  consultations        Consultation[]              @relation("DoctorConsultations")
+  prescriptions        Prescription[]              @relation("DoctorPrescriptions")
+  verificationRequests DoctorVerificationRequest[]
+  scheduleTemplates    ScheduleTemplate[]
+  ledgerEntries        DoctorLedgerEntry[]
+  payouts              Payout[]
+  reviews              Review[]
 
   @@index([userId])
   @@index([isVerified])
   @@index([consultationFee])
+  @@index([specialtiesNormalized], type: Gin)
   @@map("doctors")
 }
 
 model AvailabilitySlot {
-  id          String        @id @default(uuid()) @db.Uuid
-  doctorId    String        @db.Uuid
-  startTime   DateTime      @db.Timestamptz(6)
-  endTime     DateTime      @db.Timestamptz(6)
-  status      SlotStatus    @default(AVAILABLE)
-  heldUntil   DateTime?     @db.Timestamptz(6)
-  createdAt   DateTime      @default(now()) @db.Timestamptz(6)
-  updatedAt   DateTime      @updatedAt @db.Timestamptz(6)
+  id             String     @id @default(uuid()) @db.Uuid
+  doctorId       String     @db.Uuid
+  startTime      DateTime   @db.Timestamptz(6)
+  endTime        DateTime   @db.Timestamptz(6)
+  status         SlotStatus @default(AVAILABLE)
+  heldUntil      DateTime?  @db.Timestamptz(6)
+  /// The weekly template that generated this slot; NULL for slots the doctor
+  /// opened by hand (Phase 10).
+  templateId     String?    @db.Uuid
+  /// When the doctor cancelled this slot themselves. NULL on a CANCELLED slot
+  /// means a template change withdrew it, so generation may re-open it.
+  cancelledAt    DateTime?  @db.Timestamptz(6)
+  /// Booked, but no longer part of its template: when the booking lets go of
+  /// it, it is withdrawn instead of re-opened.
+  closeOnRelease Boolean    @default(false)
+  createdAt      DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime   @updatedAt @db.Timestamptz(6)
 
-  doctor      Doctor        @relation(fields: [doctorId], references: [id], onDelete: Cascade)
-  consultation Consultation?
+  doctor        Doctor            @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  template      ScheduleTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  /// Every booking ever made for this slot; at most one is active (activeSlotId).
+  consultations Consultation[]
 
   @@unique([doctorId, startTime, endTime])
   @@index([doctorId, status, startTime])
   @@index([status, startTime])
+  @@index([templateId, startTime])
   @@map("availability_slots")
 }
 
-model Consultation {
-  id                 String             @id @default(uuid()) @db.Uuid
-  bookingReference   String             @unique @db.VarChar(50)
-  patientId          String             @db.Uuid
-  doctorId           String             @db.Uuid
-  slotId             String             @unique @db.Uuid
-  status             ConsultationStatus @default(PENDING_PAYMENT)
-  consultationType   ConsultationType   @default(VIDEO)
-  scheduledStartTime DateTime           @db.Timestamptz(6)
-  scheduledEndTime   DateTime           @db.Timestamptz(6)
-  actualStartTime    DateTime?          @db.Timestamptz(6)
-  actualEndTime      DateTime?          @db.Timestamptz(6)
-  meetingLink        String?            @db.VarChar(500)
-  cancellationReason String?            @db.Text
-  cancelledBy        String?            @db.Uuid
-  notes              String?            @db.Text
-  createdAt          DateTime           @default(now()) @db.Timestamptz(6)
-  updatedAt          DateTime           @updatedAt @db.Timestamptz(6)
+/// A doctor's weekly working hours (Phase 10). The worker turns each template
+/// into open slots two weeks ahead. Times are minutes after local midnight in
+/// `timezone` (endMinute may be 1440, the next midnight).
+model ScheduleTemplate {
+  id                  String    @id @default(uuid()) @db.Uuid
+  doctorId            String    @db.Uuid
+  weekday             Weekday
+  startMinute         Int
+  endMinute           Int
+  slotDurationMinutes Int
+  bufferMinutes       Int
+  timezone            String    @db.VarChar(64)
+  /// First and last local date it applies to (inclusive); no end when NULL.
+  effectiveFrom       DateTime  @db.Date
+  effectiveTo         DateTime? @db.Date
+  createdAt           DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(6)
 
-  patient            User               @relation("PatientConsultations", fields: [patientId], references: [id])
-  doctor             Doctor             @relation("DoctorConsultations", fields: [doctorId], references: [id])
-  slot               AvailabilitySlot   @relation(fields: [slotId], references: [id])
-  prescription       Prescription?
-  payment            Payment?
+  doctor Doctor             @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  slots  AvailabilitySlot[]
+
+  @@index([doctorId, weekday])
+  @@map("schedule_templates")
+}
+
+/// The specialties offered to patients as search filters (Phase 10). Reference
+/// data: rows come from migrations.
+model Specialty {
+  id          String   @id @default(uuid()) @db.Uuid
+  slug        String   @unique @db.VarChar(100)
+  name        String   @unique @db.VarChar(100)
+  description String?  @db.VarChar(500)
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime @updatedAt @db.Timestamptz(6)
+
+  @@map("specialties")
+}
+
+model Consultation {
+  id                     String             @id @default(uuid()) @db.Uuid
+  bookingReference       String             @unique @db.VarChar(50)
+  patientId              String             @db.Uuid
+  doctorId               String             @db.Uuid
+  slotId                 String             @db.Uuid
+  /// Equals slotId while the booking is active, NULL once cancelled. The unique
+  /// index guarantees at most one active booking per slot (QA-49).
+  activeSlotId           String?            @unique @db.Uuid
+  /// An unpaid booking is cancelled after this time (PAYMENT_HOLD_MINUTES).
+  paymentDueAt           DateTime?          @db.Timestamptz(6)
+  status                 ConsultationStatus @default(PENDING_PAYMENT)
+  consultationType       ConsultationType   @default(VIDEO)
+  scheduledStartTime     DateTime           @db.Timestamptz(6)
+  scheduledEndTime       DateTime           @db.Timestamptz(6)
+  /// How often the patient moved this booking (at most 2, decision D10).
+  rescheduleCount        Int                @default(0)
+  actualStartTime        DateTime?          @db.Timestamptz(6)
+  actualEndTime          DateTime?          @db.Timestamptz(6)
+  meetingLink            String?            @db.VarChar(500)
+  cancellationReason     String?            @db.Text
+  cancelledBy            String?            @db.Uuid
+  /// The patient's reason for the visit, given at booking. AES-256-GCM ciphertext.
+  notes                  String?            @db.Text
+  /// The assigned doctor's clinical notes (PATCH /consultations/:id/notes). AES-256-GCM ciphertext.
+  clinicalNotes          String?            @db.Text
+  clinicalNotesUpdatedAt DateTime?          @db.Timestamptz(6)
+  createdAt              DateTime           @default(now()) @db.Timestamptz(6)
+  updatedAt              DateTime           @updatedAt @db.Timestamptz(6)
+
+  patient       User                     @relation("PatientConsultations", fields: [patientId], references: [id])
+  doctor        Doctor                   @relation("DoctorConsultations", fields: [doctorId], references: [id])
+  slot          AvailabilitySlot         @relation(fields: [slotId], references: [id])
+  /// Every version issued; the highest is the one in force (Phase 12).
+  prescriptions Prescription[]
+  payment       Payment?
+  ledgerEntries DoctorLedgerEntry[]
+  messages      ConsultationMessage[]
+  attachments   ConsultationAttachment[]
+  intake        ConsultationIntake?
+  callEvents    ConsultationCallEvent[]
+  review        Review?
 
   @@index([patientId, status])
+  @@index([doctorId, patientId, scheduledStartTime])
   @@index([doctorId, status])
+  @@index([slotId])
   @@index([status, scheduledStartTime])
   @@index([bookingReference])
   @@map("consultations")
 }
 
+/// One version of a prescription. Rows are never changed: an amendment is a
+/// new row with the next version (Phase 12, decision D12).
 model Prescription {
-  id               String       @id @default(uuid()) @db.Uuid
-  consultationId   String       @unique @db.Uuid
-  doctorId         String       @db.Uuid
-  patientId        String       @db.Uuid
-  diagnosis        String       @db.Text // Encrypted with AES-256-GCM
-  medications      String       @db.Text // Encrypted JSON string of medications
-  advice           String?      @db.Text // Encrypted
-  digitalSignature String       @db.VarChar(255)
-  version          Int          @default(1)
-  isImmutable      Boolean      @default(true)
-  createdAt        DateTime     @default(now()) @db.Timestamptz(6)
-  updatedAt        DateTime     @updatedAt @db.Timestamptz(6)
+  id               String   @id @default(uuid()) @db.Uuid
+  consultationId   String   @db.Uuid
+  doctorId         String   @db.Uuid
+  patientId        String   @db.Uuid
+  diagnosis        String   @db.Text // Encrypted with AES-256-GCM
+  medications      String   @db.Text // Encrypted JSON string of medications
+  advice           String?  @db.Text // Encrypted
+  /// HMAC-SHA256 (hex) over the canonical v2 payload, keyed by PRESCRIPTION_SIGNING_KEY.
+  digitalSignature String   @db.VarChar(255)
+  /// Signature scheme. Only 2 verifies; older rows read as signatureValid: false.
+  signatureVersion Int
+  version          Int      @default(1)
+  /// The version this one replaces; at most one version replaces each.
+  supersedesId     String?  @unique @db.Uuid
+  /// Why it was amended. AES-256-GCM ciphertext.
+  amendmentReason  String?  @db.Text
+  /// The doctor's name and licence when it was issued. The signature binds the
+  /// licence, so it must not follow later changes of the doctor's profile.
+  doctorName       String   @db.VarChar(201)
+  licenseNumber    String   @db.VarChar(100)
+  isImmutable      Boolean  @default(true)
+  createdAt        DateTime @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(6)
 
-  consultation     Consultation @relation(fields: [consultationId], references: [id])
-  doctor           Doctor       @relation("DoctorPrescriptions", fields: [doctorId], references: [id])
-  patient          User         @relation("PatientPrescriptions", fields: [patientId], references: [id])
+  consultation Consultation  @relation(fields: [consultationId], references: [id])
+  doctor       Doctor        @relation("DoctorPrescriptions", fields: [doctorId], references: [id])
+  patient      User          @relation("PatientPrescriptions", fields: [patientId], references: [id])
+  supersedes   Prescription? @relation("PrescriptionVersions", fields: [supersedesId], references: [id])
+  supersededBy Prescription? @relation("PrescriptionVersions")
 
-  @@index([consultationId])
-  @@index([patientId])
+  @@unique([consultationId, version])
+  @@index([patientId, createdAt])
   @@index([doctorId])
   @@map("prescriptions")
 }
 
 model Payment {
-  id                 String        @id @default(uuid()) @db.Uuid
-  consultationId     String        @unique @db.Uuid
-  amount             Decimal       @db.Decimal(10, 2)
-  currency           String        @default("INR") @db.VarChar(10)
-  status             PaymentStatus @default(INITIATED)
-  provider           String        @default("mock") @db.VarChar(50)
-  transactionId      String?       @unique @db.VarChar(100)
-  providerReference  String?       @db.VarChar(100)
-  idempotencyKey     String        @unique @db.VarChar(255)
-  metadata           Json?
-  createdAt          DateTime      @default(now()) @db.Timestamptz(6)
-  updatedAt          DateTime      @updatedAt @db.Timestamptz(6)
+  id                String        @id @default(uuid()) @db.Uuid
+  consultationId    String        @unique @db.Uuid
+  amount            Decimal       @db.Decimal(10, 2)
+  currency          String        @default("INR") @db.VarChar(10)
+  status            PaymentStatus @default(INITIATED)
+  provider          String        @default("mock") @db.VarChar(50)
+  transactionId     String?       @unique @db.VarChar(100)
+  /// The provider's order: what the patient's checkout pays.
+  providerReference String?       @unique @db.VarChar(100)
+  idempotencyKey    String        @unique @db.VarChar(255)
+  metadata          Json?
+  /// Money that went back: processed refunds and lost disputes (Phase 12).
+  refundedAmount    Decimal       @default(0) @db.Decimal(10, 2)
+  paidAt            DateTime?     @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(6)
 
-  consultation       Consultation  @relation(fields: [consultationId], references: [id])
+  consultation  Consultation          @relation(fields: [consultationId], references: [id])
+  webhookEvents PaymentWebhookEvent[]
+  refunds       Refund[]
+  disputes      Dispute[]
+  invoice       Invoice?
+  ledgerEntries DoctorLedgerEntry[]
 
   @@index([consultationId])
   @@index([status])
@@ -220,20 +465,20 @@ model Payment {
 }
 
 model AuditLog {
-  id           String       @id @default(uuid()) @db.Uuid
-  actorId      String?      @db.Uuid
-  actorRole    String?      @db.VarChar(50)
-  action       String       @db.VarChar(100)
-  resourceType String       @db.VarChar(100)
-  resourceId   String?      @db.VarChar(100)
-  outcome      AuditOutcome @default(SUCCESS)
-  ipAddress    String?      @db.VarChar(45)
-  userAgent    String?      @db.VarChar(500)
-  correlationId String?     @db.VarChar(100)
-  metadata     Json?
-  timestamp    DateTime     @default(now()) @db.Timestamptz(6)
+  id            String       @id @default(uuid()) @db.Uuid
+  actorId       String?      @db.Uuid
+  actorRole     String?      @db.VarChar(50)
+  action        String       @db.VarChar(100)
+  resourceType  String       @db.VarChar(100)
+  resourceId    String?      @db.VarChar(100)
+  outcome       AuditOutcome @default(SUCCESS)
+  ipAddress     String?      @db.VarChar(45)
+  userAgent     String?      @db.VarChar(500)
+  correlationId String?      @db.VarChar(100)
+  metadata      Json?
+  timestamp     DateTime     @default(now()) @db.Timestamptz(6)
 
-  user         User?        @relation("UserAuditLogs", fields: [actorId], references: [id], onDelete: SetNull)
+  user User? @relation("UserAuditLogs", fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([actorId, action])
   @@index([resourceType, resourceId])
@@ -243,16 +488,465 @@ model AuditLog {
 }
 
 model IdempotencyRecord {
-  id           String   @id @default(uuid()) @db.Uuid
-  key          String   @unique @db.VarChar(255)
-  resourcePath String   @db.VarChar(255)
-  statusCode   Int
-  responseBody String   @db.Text
-  requestHash  String   @db.VarChar(64)
-  createdAt    DateTime @default(now()) @db.Timestamptz(6)
-  expiresAt    DateTime @db.Timestamptz(6)
+  id           String            @id @default(uuid()) @db.Uuid
+  /// Keys are scoped to the user who sent them (QA-16).
+  userId       String            @db.Uuid
+  key          String            @db.VarChar(255)
+  resourcePath String            @db.VarChar(255)
+  /// Reserved before the handler runs; COMPLETED once the response is stored.
+  status       IdempotencyStatus @default(IN_PROGRESS)
+  statusCode   Int?
+  responseBody String?           @db.Text
+  requestHash  String            @db.VarChar(64)
+  createdAt    DateTime          @default(now()) @db.Timestamptz(6)
+  expiresAt    DateTime          @db.Timestamptz(6)
 
-  @@index([key])
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, key])
   @@index([expiresAt])
   @@map("idempotency_records")
+}
+
+/// One refresh token. Rotation creates a new row in the same family and
+/// revokes the old one; presenting a revoked token revokes the whole family.
+model RefreshToken {
+  id           String    @id @default(uuid()) @db.Uuid
+  userId       String    @db.Uuid
+  familyId     String    @db.Uuid
+  /// SHA-256 hex digest of the opaque token; the token itself is never stored.
+  tokenHash    String    @unique @db.VarChar(64)
+  mfaVerified  Boolean   @default(false)
+  expiresAt    DateTime  @db.Timestamptz(6)
+  revokedAt    DateTime? @db.Timestamptz(6)
+  replacedById String?   @db.Uuid
+  createdAt    DateTime  @default(now()) @db.Timestamptz(6)
+  ipAddress    String?   @db.VarChar(45)
+  userAgent    String?   @db.VarChar(500)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@index([expiresAt])
+  @@map("refresh_tokens")
+}
+
+/// Every payment-provider event that passed signature verification, keyed by
+/// the provider's eventId so a redelivered event is applied at most once.
+model PaymentWebhookEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  eventId    String   @unique @db.VarChar(255)
+  eventType  String   @db.VarChar(64)
+  paymentId  String?  @db.Uuid
+  /// What processing decided, e.g. PAYMENT_SUCCESS, OUT_OF_ORDER, AMOUNT_MISMATCH.
+  outcome    String   @db.VarChar(40)
+  receivedAt DateTime @default(now()) @db.Timestamptz(6)
+
+  payment Payment? @relation(fields: [paymentId], references: [id], onDelete: SetNull)
+
+  @@index([paymentId])
+  @@map("payment_webhook_events")
+}
+
+/// A file in object storage. The bucket is private: the owner (or an admin)
+/// gets short-lived presigned URLs, and only after the bytes were checked.
+model FileUpload {
+  id              String     @id @default(uuid()) @db.Uuid
+  ownerId         String     @db.Uuid
+  /// What the file is for; decides allowed types and size (files.purposes.ts).
+  purpose         String     @db.VarChar(64)
+  /// Unguessable: <purpose>/<uuid>. Never derived from the filename.
+  objectKey       String     @unique @db.VarChar(255)
+  /// The client's filename, sanitised, used only for Content-Disposition.
+  filename        String     @db.VarChar(255)
+  /// The type the client declared and the upload policy enforced.
+  contentType     String     @db.VarChar(100)
+  maxBytes        Int
+  sizeBytes       Int?
+  status          FileStatus @default(PENDING)
+  rejectionReason String?    @db.VarChar(255)
+  /// A PENDING upload not completed by then is deleted by the worker.
+  expiresAt       DateTime   @db.Timestamptz(6)
+  completedAt     DateTime?  @db.Timestamptz(6)
+  createdAt       DateTime   @default(now()) @db.Timestamptz(6)
+  updatedAt       DateTime   @updatedAt @db.Timestamptz(6)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  licenseFor      DoctorVerificationRequest[] @relation("VerificationLicenseFile")
+  degreeFor       DoctorVerificationRequest[] @relation("VerificationDegreeFile")
+  governmentIdFor DoctorVerificationRequest[] @relation("VerificationGovernmentIdFile")
+  attachedTo      ConsultationAttachment?
+
+  @@index([ownerId, createdAt])
+  @@index([status, expiresAt])
+  @@map("file_uploads")
+}
+
+/// A single-use token sent by email (verification link, password reset).
+/// Only its SHA-256 digest is stored; issuing a new one deletes the user's
+/// unused tokens of the same purpose, so only the latest link works.
+model UserToken {
+  id        String           @id @default(uuid()) @db.Uuid
+  userId    String           @db.Uuid
+  purpose   UserTokenPurpose
+  tokenHash String           @unique @db.VarChar(64)
+  expiresAt DateTime         @db.Timestamptz(6)
+  usedAt    DateTime?        @db.Timestamptz(6)
+  createdAt DateTime         @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+  @@index([expiresAt])
+  @@map("user_tokens")
+}
+
+/// Earlier password hashes, so the last 5 passwords can't be reused (D9).
+model PasswordHistory {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  passwordHash String   @db.VarChar(255)
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("password_history")
+}
+
+/// A doctor's application for the verified badge. At most one request per
+/// doctor is open (DRAFT or SUBMITTED): a partial unique index enforces it.
+/// licenseNumber is copied from the doctor's profile when submitted, so the
+/// reviewer approves exactly the number that was checked.
+model DoctorVerificationRequest {
+  id                  String                    @id @default(uuid()) @db.Uuid
+  doctorId            String                    @db.Uuid
+  status              VerificationRequestStatus @default(DRAFT)
+  registrationCouncil String?                   @db.VarChar(200)
+  registrationYear    Int?
+  licenseNumber       String?                   @db.VarChar(100)
+  licenseFileId       String?                   @db.Uuid
+  degreeFileId        String?                   @db.Uuid
+  governmentIdFileId  String?                   @db.Uuid
+  submittedAt         DateTime?                 @db.Timestamptz(6)
+  reviewedById        String?                   @db.Uuid
+  reviewedAt          DateTime?                 @db.Timestamptz(6)
+  rejectionReason     String?                   @db.VarChar(1000)
+  createdAt           DateTime                  @default(now()) @db.Timestamptz(6)
+  updatedAt           DateTime                  @updatedAt @db.Timestamptz(6)
+
+  doctor           Doctor      @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+  reviewedBy       User?       @relation("VerificationReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+  licenseFile      FileUpload? @relation("VerificationLicenseFile", fields: [licenseFileId], references: [id], onDelete: SetNull)
+  degreeFile       FileUpload? @relation("VerificationDegreeFile", fields: [degreeFileId], references: [id], onDelete: SetNull)
+  governmentIdFile FileUpload? @relation("VerificationGovernmentIdFile", fields: [governmentIdFileId], references: [id], onDelete: SetNull)
+
+  @@index([doctorId, createdAt])
+  @@index([status, submittedAt])
+  @@map("doctor_verification_requests")
+}
+
+/// A chat message in a consultation (Phase 11).
+model ConsultationMessage {
+  id              String   @id @default(uuid()) @db.Uuid
+  consultationId  String   @db.Uuid
+  /// 1, 2, 3, ... within the consultation, in the order messages were stored.
+  seq             Int
+  senderId        String   @db.Uuid
+  /// Chosen by the client; resending the same one never stores a second message.
+  clientMessageId String   @db.VarChar(64)
+  /// AES-256-GCM ciphertext.
+  body            String   @db.Text
+  createdAt       DateTime @default(now()) @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  sender       User         @relation(fields: [senderId], references: [id])
+
+  @@unique([consultationId, seq])
+  @@unique([consultationId, senderId, clientMessageId])
+  @@map("consultation_messages")
+}
+
+/// A file (lab report, image) one party shared in a consultation (Phase 11).
+model ConsultationAttachment {
+  id             String   @id @default(uuid()) @db.Uuid
+  consultationId String   @db.Uuid
+  /// A file belongs to one consultation only.
+  fileId         String   @unique @db.Uuid
+  uploadedById   String   @db.Uuid
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+  file         FileUpload   @relation(fields: [fileId], references: [id])
+  uploadedBy   User         @relation(fields: [uploadedById], references: [id])
+
+  @@index([consultationId, createdAt])
+  @@map("consultation_attachments")
+}
+
+/// The form a patient fills in before the visit, once (Phase 11).
+model ConsultationIntake {
+  id             String   @id @default(uuid()) @db.Uuid
+  consultationId String   @unique @db.Uuid
+  /// AES-256-GCM ciphertext of the answers as JSON.
+  payload        String   @db.Text
+  submittedAt    DateTime @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+
+  @@map("consultation_intakes")
+}
+
+/// Join and leave events the video server reported (Phase 11).
+model ConsultationCallEvent {
+  id             String   @id @default(uuid()) @db.Uuid
+  consultationId String   @db.Uuid
+  /// The video server's event id: a redelivered event is stored once.
+  eventId        String   @unique @db.VarChar(100)
+  type           String   @db.VarChar(40)
+  roomSid        String   @db.VarChar(64)
+  /// The party's user id; null for events about the room itself.
+  participantId  String?  @db.Uuid
+  /// One connection of a participant; a rejoin gets a new one.
+  participantSid String?  @db.VarChar(64)
+  occurredAt     DateTime @db.Timestamptz(6)
+  createdAt      DateTime @default(now()) @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultationId], references: [id], onDelete: Cascade)
+
+  @@index([consultationId, roomSid])
+  @@map("consultation_call_events")
+}
+
+/// The formulary prescribers pick from (Phase 12). Reference data: rows come
+/// from migrations.
+model Medicine {
+  id          String         @id @default(uuid()) @db.Uuid
+  name        String         @unique @db.VarChar(200)
+  /// The active ingredient, or the classical preparation it is.
+  genericName String?        @db.VarChar(200)
+  system      MedicineSystem
+  /// Tablet, syrup, churna, ...
+  form        String         @db.VarChar(50)
+  strength    String?        @db.VarChar(100)
+  isActive    Boolean        @default(true)
+  /// lower(name + genericName + strength): what the search looks at.
+  searchText  String         @db.VarChar(520)
+  createdAt   DateTime       @default(now()) @db.Timestamptz(6)
+  updatedAt   DateTime       @updatedAt @db.Timestamptz(6)
+
+  @@index([searchText(ops: raw("gin_trgm_ops"))], type: Gin)
+  @@map("medicines")
+}
+
+/// Money going back to a patient (Phase 12). The row is written in the same
+/// transaction as its reason; the worker then sends it to the provider.
+model Refund {
+  id               String       @id @default(uuid()) @db.Uuid
+  paymentId        String       @db.Uuid
+  amount           Decimal      @db.Decimal(10, 2)
+  cause            RefundCause
+  reason           String       @db.VarChar(500)
+  status           RefundStatus @default(PENDING)
+  /// Set once the provider has accepted the request.
+  providerRefundId String?      @unique @db.VarChar(100)
+  failureReason    String?      @db.VarChar(500)
+  requestedById    String?      @db.Uuid
+  /// "<admin id>:<Idempotency-Key>": the same request never refunds twice.
+  idempotencyKey   String?      @unique @db.VarChar(300)
+  settledAt        DateTime?    @db.Timestamptz(6)
+  createdAt        DateTime     @default(now()) @db.Timestamptz(6)
+  updatedAt        DateTime     @updatedAt @db.Timestamptz(6)
+
+  payment     Payment            @relation(fields: [paymentId], references: [id])
+  requestedBy User?              @relation(fields: [requestedById], references: [id], onDelete: SetNull)
+  ledgerEntry DoctorLedgerEntry?
+
+  @@index([paymentId, createdAt])
+  @@index([status, createdAt])
+  @@map("refunds")
+}
+
+model Dispute {
+  id                String        @id @default(uuid()) @db.Uuid
+  paymentId         String        @db.Uuid
+  /// The provider's id; null for one an administrator recorded.
+  providerDisputeId String?       @unique @db.VarChar(100)
+  amount            Decimal       @db.Decimal(10, 2)
+  reason            String        @db.VarChar(500)
+  status            DisputeStatus @default(OPEN)
+  /// Evidence must reach the bank by then.
+  respondBy         DateTime?     @db.Timestamptz(6)
+  /// Latest internal note.
+  note              String?       @db.VarChar(1000)
+  resolvedAt        DateTime?     @db.Timestamptz(6)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(6)
+  updatedAt         DateTime      @updatedAt @db.Timestamptz(6)
+
+  payment     Payment            @relation(fields: [paymentId], references: [id])
+  ledgerEntry DoctorLedgerEntry?
+
+  @@index([paymentId])
+  @@index([status, createdAt])
+  @@map("disputes")
+}
+
+/// The last invoice number used in each financial year. Incremented in the
+/// transaction that inserts the invoice, so a failure leaves no gap.
+model InvoiceCounter {
+  financialYear String @id @db.VarChar(7)
+  lastNumber    Int
+
+  @@map("invoice_counters")
+}
+
+/// Invoice and receipt of a payment (Phase 12). Names and tax are copied, so
+/// an issued invoice never changes.
+model Invoice {
+  id            String   @id @default(uuid()) @db.Uuid
+  /// INV/2026-27/000123
+  number        String   @unique @db.VarChar(30)
+  financialYear String   @db.VarChar(7)
+  sequence      Int
+  paymentId     String   @unique @db.Uuid
+  patientName   String   @db.VarChar(201)
+  doctorName    String   @db.VarChar(201)
+  /// What was paid, tax included.
+  totalAmount   Decimal  @db.Decimal(10, 2)
+  taxableAmount Decimal  @db.Decimal(10, 2)
+  gstRate       Decimal  @db.Decimal(5, 2)
+  gstAmount     Decimal  @db.Decimal(10, 2)
+  issuedAt      DateTime @db.Timestamptz(6)
+  /// Where the PDF is stored; null until the worker has rendered it.
+  objectKey     String?  @unique @db.VarChar(255)
+  createdAt     DateTime @default(now()) @db.Timestamptz(6)
+
+  payment Payment @relation(fields: [paymentId], references: [id])
+
+  @@unique([financialYear, sequence])
+  @@map("invoices")
+}
+
+/// What the platform owes a doctor, entry by entry (Phase 12). Rows are only
+/// added; a payout claims the entries it covers.
+model DoctorLedgerEntry {
+  id             String          @id @default(uuid()) @db.Uuid
+  doctorId       String          @db.Uuid
+  consultationId String          @db.Uuid
+  paymentId      String          @db.Uuid
+  type           LedgerEntryType
+  grossAmount    Decimal         @db.Decimal(10, 2)
+  feePercent     Decimal         @db.Decimal(5, 2)
+  platformFee    Decimal         @db.Decimal(10, 2)
+  /// grossAmount - platformFee; negative for a reversal.
+  netAmount      Decimal         @db.Decimal(10, 2)
+  refundId       String?         @unique @db.Uuid
+  disputeId      String?         @unique @db.Uuid
+  /// Null while it is still owed.
+  payoutId       String?         @db.Uuid
+  createdAt      DateTime        @default(now()) @db.Timestamptz(6)
+
+  doctor       Doctor       @relation(fields: [doctorId], references: [id])
+  consultation Consultation @relation(fields: [consultationId], references: [id])
+  payment      Payment      @relation(fields: [paymentId], references: [id])
+  refund       Refund?      @relation(fields: [refundId], references: [id])
+  dispute      Dispute?     @relation(fields: [disputeId], references: [id])
+  payout       Payout?      @relation(fields: [payoutId], references: [id])
+
+  @@index([doctorId, createdAt])
+  @@index([paymentId])
+  @@index([consultationId])
+  @@index([payoutId])
+  @@map("doctor_ledger_entries")
+}
+
+/// A bank transfer made to a doctor, as an administrator recorded it.
+model Payout {
+  id           String   @id @default(uuid()) @db.Uuid
+  doctorId     String   @db.Uuid
+  amount       Decimal  @db.Decimal(12, 2)
+  entryCount   Int
+  /// The bank's reference (UTR) of the transfer.
+  reference    String   @unique @db.VarChar(100)
+  recordedById String?  @db.Uuid
+  createdAt    DateTime @default(now()) @db.Timestamptz(6)
+
+  doctor     Doctor              @relation(fields: [doctorId], references: [id])
+  recordedBy User?               @relation(fields: [recordedById], references: [id], onDelete: SetNull)
+  entries    DoctorLedgerEntry[]
+
+  @@index([doctorId, createdAt])
+  @@map("payouts")
+}
+
+/// A patient's review of a completed consultation (Phase 13): one per
+/// consultation, editable for 7 days. A hidden review stays stored but leaves
+/// the doctor's rating and the public listing.
+model Review {
+  id             String    @id @default(uuid()) @db.Uuid
+  consultationId String    @unique @db.Uuid
+  doctorId       String    @db.Uuid
+  patientId      String    @db.Uuid
+  rating         Int       @db.SmallInt
+  comment        String?   @db.VarChar(2000)
+  /// Set when the patient last changed it.
+  editedAt       DateTime? @db.Timestamptz(6)
+  hiddenAt       DateTime? @db.Timestamptz(6)
+  hiddenReason   String?   @db.VarChar(500)
+  hiddenById     String?   @db.Uuid
+  createdAt      DateTime  @default(now()) @db.Timestamptz(6)
+  updatedAt      DateTime  @updatedAt @db.Timestamptz(6)
+
+  consultation Consultation @relation(fields: [consultationId], references: [id])
+  doctor       Doctor       @relation(fields: [doctorId], references: [id])
+  patient      User         @relation("PatientReviews", fields: [patientId], references: [id])
+  hiddenBy     User?        @relation("ReviewModerator", fields: [hiddenById], references: [id], onDelete: SetNull)
+
+  @@index([doctorId, createdAt])
+  @@index([patientId, createdAt])
+  @@index([hiddenAt, createdAt])
+  @@map("reviews")
+}
+
+/// One in-app notification (Phase 13). `dedupeKey` makes each one happen
+/// once per user, however often its job runs.
+model Notification {
+  id            String           @id @default(uuid()) @db.Uuid
+  userId        String           @db.Uuid
+  type          NotificationType
+  title         String           @db.VarChar(200)
+  body          String           @db.VarChar(1000)
+  /// Ids the client needs to open what it is about; never clinical content.
+  data          Json?
+  dedupeKey     String           @db.VarChar(200)
+  readAt        DateTime?        @db.Timestamptz(6)
+  emailQueuedAt DateTime?        @db.Timestamptz(6)
+  smsQueuedAt   DateTime?        @db.Timestamptz(6)
+  createdAt     DateTime         @default(now()) @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, dedupeKey])
+  @@index([userId, createdAt])
+  @@index([createdAt])
+  @@map("notifications")
+}
+
+/// Which optional messages a user wants, and by which channel. In-app
+/// notifications and security emails are always sent.
+model NotificationPreference {
+  userId        String   @id @db.Uuid
+  bookingEmail  Boolean  @default(true)
+  paymentEmail  Boolean  @default(true)
+  reminderEmail Boolean  @default(true)
+  reminderSms   Boolean  @default(false)
+  /// Times in messages are written in this zone; NULL means DEFAULT_TIMEZONE.
+  timeZone      String?  @db.VarChar(64)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(6)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("notification_preferences")
 }

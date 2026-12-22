@@ -1,27 +1,45 @@
 import { z } from "zod";
-import { ConsultationType } from "@prisma/client";
+import { ConsultationStatus, ConsultationType } from "@prisma/client";
+import { pagination, text, uuid } from "../../shared/validation/schemas.js";
 
 export const createBookingSchema = z.object({
-  slotId: z.string().uuid("Invalid slot ID format"),
+  slotId: uuid("slotId"),
   consultationType: z
     .nativeEnum(ConsultationType)
     .default(ConsultationType.VIDEO),
-  notes: z.string().max(1000).optional(),
+  notes: text(1, 1000).optional(),
 });
 
 export const cancelBookingSchema = z.object({
   cancellationReason: z
     .string()
+    .trim()
     .min(5, "Please provide a valid cancellation reason")
     .max(500),
 });
 
+export const rescheduleBookingSchema = z.object({
+  newSlotId: uuid("newSlotId"),
+});
+
+/** `:reference` path parameter; letters may be typed in lower case. */
+export const bookingReferenceParams = z.object({
+  reference: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(
+      /^AMR-[A-Z0-9]{4,8}-[A-Z0-9]{6,12}$/,
+      "reference must look like AMR-20260101-XXXXXXXX",
+    ),
+});
+
 export const queryBookingsSchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(50).default(20),
-  status: z.string().optional(),
+  ...pagination(50, 20),
+  status: z.nativeEnum(ConsultationStatus).optional(),
 });
 
 export type CreateBookingInput = z.infer<typeof createBookingSchema>;
 export type CancelBookingInput = z.infer<typeof cancelBookingSchema>;
+export type RescheduleBookingInput = z.infer<typeof rescheduleBookingSchema>;
 export type QueryBookingsInput = z.infer<typeof queryBookingsSchema>;

@@ -3,13 +3,24 @@ import { logger } from "./logger.js";
 import { env } from "./environment.js";
 
 declare global {
-  // eslint-disable-next-line no-var
   var __prisma: PrismaClient | undefined;
+}
+
+/**
+ * The datasource URL with Prisma's pool size set from DATABASE_POOL_MAX
+ * (QA-35). The env value wins over a `connection_limit` already in the URL,
+ * so there is one place to size the pool.
+ */
+export function withConnectionLimit(url: string, limit: number): string {
+  const parsed = new URL(url);
+  parsed.searchParams.set("connection_limit", String(limit));
+  return parsed.toString();
 }
 
 export const prisma =
   global.__prisma ||
   new PrismaClient({
+    datasourceUrl: withConnectionLimit(env.DATABASE_URL, env.DATABASE_POOL_MAX),
     log:
       env.NODE_ENV === "development"
         ? [
