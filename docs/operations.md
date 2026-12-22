@@ -73,7 +73,7 @@ graph LR
 | `amrutam_http_request_duration_seconds` | Histogram | `method`, `route`, `status_code` | Latency distribution of HTTP requests. Alert if p95 > 200ms on reads or > 500ms on writes for 5 minutes. |
 | `amrutam_consultation_bookings_total` | Counter | `status` | Cumulative consultation bookings created. Tracks booking volume. |
 | `amrutam_prescriptions_issued_total` | Counter | None | Cumulative digital prescriptions issued by doctors. |
-| `amrutam_payment_transactions_total` | Counter | `status`, `provider` | Cumulative payment webhook resolutions (`SUCCESS`, `FAILED`). |
+| `amrutam_payment_transactions_total` | Counter | `status`, `provider` | Payment webhook outcomes (`PAYMENT_SUCCESS`, `REFUND_PROCESSED`, `REFUND_FAILED`, `DISPUTE_UPDATED`, ...). |
 | `amrutam_chat_connections` | Gauge | None | Open chat sockets on this instance. |
 | `amrutam_chat_messages_total` | Counter | None | Chat messages stored. |
 | `amrutam_active_availability_slots` | Gauge | None | Real-time gauge of open availability slots across all doctors. |
@@ -208,3 +208,12 @@ sum(increase(amrutam_consultation_bookings_total[1h]))
 | 4429 | Too many sockets or frames |
 | 1009 | A frame was over 32 KB |
 | 1001 / 1013 | The server is restarting / live chat is unavailable: reconnect with a new ticket |
+
+### Runbook 10: Payments, Refunds and Payouts
+- **Switching to Razorpay**: set `PAYMENT_PROVIDER=razorpay` and the three `RAZORPAY_*` settings, and in Razorpay's dashboard send `payment.captured`, `payment.failed`, `refund.processed`, `refund.failed` and `payment.dispute.*` to `https://<api>/api/v1/payments/webhook`. Payments made before the switch are refunded through the mock (development only).
+- **A refund failed** (log `A refund failed and needs an administrator`, audit `PAYMENT_REFUND_FAILED`): nothing retries it. Read `failureReason` in `GET /admin/payments?patientId=...`, fix the cause, then ask again with `POST /admin/payments/:id/refund` and a **new** Idempotency-Key.
+- **A refund stays PENDING**: not yet sent means the worker is down (Runbook 4); the sweep sends it within 5 minutes once it runs. Sent without an answer: the sweep asks the provider after a day.
+- **`More went back to the patient than they paid`** in the log: a dispute was lost while a refund was being paid. The books stop at the price; ask the provider to recover the difference.
+- **Invoice missing** (`409 INVOICE_NOT_READY` for minutes): the worker or object storage is down (Runbooks 4 and 5); the sweep makes it afterwards. Numbers are never reused or skipped: `SELECT "financialYear", "lastNumber" FROM invoice_counters`.
+- **Paying doctors**: `GET /admin/payouts/balances` lists what each doctor is owed. Transfer it, then record it with `POST /admin/payouts` (`doctorId`, the exact `amount`, the bank reference). `409 PAYOUT_MISMATCH` means a refund or a new earning came in since you looked: the reply says the current figure. A negative balance (refunds after a payout) is recovered from later earnings.
+- **A prescription QR code says "Not a valid prescription"**: check `API_PUBLIC_URL` (it is printed on every PDF), then whether the record was altered: `SELECT action, "createdAt" FROM audit_logs WHERE "resourceId" = '...' AND action LIKE 'PRESCRIPTION_%'`.
