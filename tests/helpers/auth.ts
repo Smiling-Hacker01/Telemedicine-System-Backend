@@ -1,31 +1,50 @@
-import jwt from "jsonwebtoken";
+import * as OTPAuth from "otpauth";
 import type { User } from "@prisma/client";
-import { env } from "../../src/config/environment.js";
-import type { JwtUserPayload } from "../../src/shared/types/auth.types.js";
+import { signAccessToken } from "../../src/shared/security/tokens.js";
+
+type TokenUser = Pick<User, "id" | "email" | "role"> &
+  Partial<Pick<User, "tokenVersion">>;
 
 /**
- * Issues an access token for a user without going through /auth/login.
- * This is the single place tests mint tokens, so when the token format
- * changes (token type claim, tokenVersion, etc.) only this helper changes.
+ * Issues an access token for a user without going through /auth/login, using
+ * the production signer so tokens match the real format exactly.
  */
 export function accessTokenFor(
-  user: Pick<User, "id" | "email" | "role">,
-  opts: { mfaVerified?: boolean; expiresIn?: string } = {},
+  user: TokenUser,
+  opts: { mfaVerified?: boolean; expiresInSec?: number } = {},
 ): string {
-  const payload: JwtUserPayload = {
-    userId: user.id,
-    email: user.email,
-    role: user.role,
-    mfaVerified: opts.mfaVerified ?? false,
-  };
-  return jwt.sign(payload, env.JWT_ACCESS_SECRET, {
-    expiresIn: (opts.expiresIn ?? "15m") as jwt.SignOptions["expiresIn"],
-  });
+  return signAccessToken(
+    {
+      userId: user.id,
+      email: user.email,
+      role: user.role,
+      mfaVerified: opts.mfaVerified ?? false,
+      tokenVersion: user.tokenVersion ?? 0,
+    },
+    opts.expiresInSec,
+  );
 }
 
+/**
+ * Authorization header for a user. Admins get an MFA-verified session by
+ * default, because admin routes require one; pass `mfaVerified: false` to
+ * test that requirement.
+ */
 export function authHeader(
-  user: Pick<User, "id" | "email" | "role">,
+  user: TokenUser,
   opts: { mfaVerified?: boolean } = {},
 ): { authorization: string } {
-  return { authorization: `Bearer ${accessTokenFor(user, opts)}` };
+  const mfaVerified = opts.mfaVerified ?? user.role === "ADMIN";
+  return { authorization: `Bearer ${accessTokenFor(user, { mfaVerified })}` };
+}
+
+/** The current TOTP code for a base32 secret (offset in 30 s steps). */
+export function totpFor(secretBase32: string, offsetSteps = 0): string {
+  const totp = new OTPAuth.TOTP({
+    algorithm: "SHA1",
+    digits: 6,
+    period: 30,
+    secret: OTPAuth.Secret.fromBase32(secretBase32),
+  });
+  return totp.generate({ timestamp: Date.now() + offsetSteps * 30_000 });
 }

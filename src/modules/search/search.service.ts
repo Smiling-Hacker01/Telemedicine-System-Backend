@@ -1,40 +1,129 @@
 import { Prisma, SlotStatus } from "@prisma/client";
 import { prisma } from "../../config/database.js";
+import { SNAPSHOT_READ } from "../../shared/db/snapshot.js";
+import { TX_LIMITS } from "../../shared/db/transaction-retry.js";
+import { env } from "../../config/environment.js";
 import { getRedisClient } from "../../config/redis.js";
 import { logger } from "../../config/logger.js";
+import { zonedDayBounds } from "../../shared/utils/timezone.js";
+import { PUBLIC_DOCTOR } from "../doctors/doctors.repository.js";
 import { SearchDoctorsInput } from "./search.schemas.js";
+import {
+  publicDoctorUserSelect,
+  toPublicDoctor,
+} from "../doctors/doctors.dto.js";
+import type { DoctorSearchCard, NextAvailableSlot } from "./search.dto.js";
+import { currentSearchVersion, searchCacheKey } from "./search-cache.js";
+
+export interface DoctorSearchResult {
+  items: DoctorSearchCard[];
+  meta: { page: number; limit: number; total: number; totalPages: number };
+}
+
+/** Every card shows the next open slot, so results depend on "now". */
+const TIME_SENSITIVE_TTL_SEC = 60;
+/** Part of the cache key: raise it when the shape of a cached result changes. */
+const RESULT_SHAPE = 2;
+
+/**
+ * How long a page may be cached: briefly, and never past the start of a slot
+ * it shows as available.
+ */
+export function searchTtlSec(items: DoctorSearchCard[], now: Date): number {
+  const starts = items.flatMap((d) =>
+    d.nextAvailableSlot ? [Date.parse(d.nextAvailableSlot.startTime)] : [],
+  );
+  const untilFirst = Math.floor((Math.min(...starts) - now.getTime()) / 1000);
+  return Math.min(
+    env.CACHE_DEFAULT_TTL_SEC,
+    TIME_SENSITIVE_TTL_SEC,
+    untilFirst,
+  );
+}
+
+/**
+ * The first open slot of each doctor inside the window, in one query: the
+ * LATERAL subquery is one index probe per doctor on
+ * (doctorId, status, startTime).
+ */
+async function nextOpenSlots(
+  tx: Prisma.TransactionClient,
+  doctorIds: string[],
+  window: { gte: Date; lt?: Date },
+): Promise<Map<string, NextAvailableSlot>> {
+  if (doctorIds.length === 0) return new Map();
+  const rows = await tx.$queryRaw<
+    Array<{ doctorId: string; id: string; startTime: Date; endTime: Date }>
+  >`
+    SELECT d.id AS "doctorId", s.id, s."startTime", s."endTime"
+    FROM unnest(${doctorIds}::uuid[]) AS d(id)
+    CROSS JOIN LATERAL (
+      SELECT id, "startTime", "endTime"
+      FROM availability_slots
+      WHERE "doctorId" = d.id
+        AND status = 'AVAILABLE'
+        AND "startTime" >= ${window.gte}::timestamptz
+        AND (${window.lt ?? null}::timestamptz IS NULL
+             OR "startTime" < ${window.lt ?? null}::timestamptz)
+      ORDER BY "startTime"
+      LIMIT 1
+    ) AS s`;
+  return new Map(
+    rows.map((r) => [
+      r.doctorId,
+      {
+        id: r.id,
+        startTime: r.startTime.toISOString(),
+        endTime: r.endTime.toISOString(),
+      },
+    ]),
+  );
+}
+
+const normalize = (s: string) => s.trim().toLowerCase();
+
+/**
+ * Where to look for an open slot: the requested calendar day in `tz`, never
+ * earlier than now (QA-32c). Null when the whole day is already over.
+ */
+export function availabilityWindow(
+  date: string,
+  tz: string,
+  now: Date = new Date(),
+): { gte: Date; lt: Date } | null {
+  const { start, end } = zonedDayBounds(date, tz);
+  const from = start > now ? start : now;
+  return from < end ? { gte: from, lt: end } : null;
+}
 
 export class SearchService {
-  async searchDoctors(input: SearchDoctorsInput) {
+  async searchDoctors(
+    input: SearchDoctorsInput,
+    now: Date = new Date(),
+  ): Promise<DoctorSearchResult> {
     const page = input.page || 1;
     const limit = input.limit || 20;
     const skip = (page - 1) * limit;
 
-    // Cache key for popular search queries
-    const cacheKey = `search:doctors:${JSON.stringify(input)}`;
-    const redis = getRedisClient();
-
-    try {
-      const cached = await redis.get(cacheKey);
-      if (cached) {
-        logger.debug({ cacheKey }, "Doctor search cache HIT");
-        return JSON.parse(cached);
+    const version = await currentSearchVersion();
+    const cacheKey =
+      version === null
+        ? null
+        : searchCacheKey(version, { shape: RESULT_SHAPE, input });
+    if (cacheKey) {
+      try {
+        const cached = await getRedisClient().get(cacheKey);
+        if (cached) return JSON.parse(cached) as DoctorSearchResult;
+      } catch (err) {
+        logger.warn({ error: err }, "Search cache read failed");
       }
-    } catch (err) {
-      logger.warn(
-        { error: err },
-        "Redis cache read failed during doctor search",
-      );
     }
 
-    const where: Prisma.DoctorWhereInput = {
-      isVerified: true, // Only show verified doctors to patients
-    };
+    const where: Prisma.DoctorWhereInput = { ...PUBLIC_DOCTOR };
 
+    // Case-insensitive, via the trigger-maintained normalised column (QA-32d).
     if (input.specialty) {
-      where.specialties = {
-        has: input.specialty,
-      };
+      where.specialtiesNormalized = { has: normalize(input.specialty) };
     }
 
     if (input.minFee !== undefined || input.maxFee !== undefined) {
@@ -51,21 +140,17 @@ export class SearchService {
     }
 
     if (input.minRating !== undefined) {
-      where.rating = {
-        gte: new Prisma.Decimal(input.minRating),
-      };
+      where.rating = { gte: new Prisma.Decimal(input.minRating) };
     }
 
     if (input.minExperience !== undefined) {
-      where.experienceYears = {
-        gte: input.minExperience,
-      };
+      where.experienceYears = { gte: input.minExperience };
     }
 
     if (input.query) {
       where.OR = [
         { bio: { contains: input.query, mode: "insensitive" } },
-        { specialties: { has: input.query } },
+        { specialtiesNormalized: { has: normalize(input.query) } },
         {
           user: {
             profile: {
@@ -79,69 +164,71 @@ export class SearchService {
       ];
     }
 
+    // The card shows the next slot from now on, or on the requested day.
+    let slotWindow: { gte: Date; lt?: Date } = { gte: now };
     if (input.availableDate) {
-      const dateStart = new Date(`${input.availableDate}T00:00:00.000Z`);
-      const dateEnd = new Date(`${input.availableDate}T23:59:59.999Z`);
-
+      const window = availabilityWindow(input.availableDate, input.tz, now);
+      if (!window) {
+        // The day is over everywhere in it: nothing can be booked.
+        return { items: [], meta: { page, limit, total: 0, totalPages: 0 } };
+      }
       where.availabilitySlots = {
-        some: {
-          status: SlotStatus.AVAILABLE,
-          startTime: {
-            gte: dateStart,
-            lte: dateEnd,
-          },
-        },
+        some: { status: SlotStatus.AVAILABLE, startTime: window },
       };
+      slotWindow = window;
     }
 
-    // Dynamic sort
-    let orderBy: Prisma.DoctorOrderByWithRelationInput = { rating: "desc" };
-    if (input.sortBy === "fee_asc") orderBy = { consultationFee: "asc" };
-    if (input.sortBy === "fee_desc") orderBy = { consultationFee: "desc" };
-    if (input.sortBy === "experience_desc")
-      orderBy = { experienceYears: "desc" };
+    // The id tie-breaker makes paging stable when sort keys are equal (QA-53).
+    const primary: Prisma.DoctorOrderByWithRelationInput =
+      input.sortBy === "fee_asc"
+        ? { consultationFee: "asc" }
+        : input.sortBy === "fee_desc"
+          ? { consultationFee: "desc" }
+          : input.sortBy === "experience_desc"
+            ? { experienceYears: "desc" }
+            : // Doctors nobody has reviewed yet come after the rated ones.
+              { rating: { sort: "desc", nulls: "last" } };
 
-    const [doctors, total] = await Promise.all([
-      prisma.doctor.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy,
-        include: {
-          user: {
-            select: {
-              email: true,
-              profile: {
-                select: {
-                  firstName: true,
-                  lastName: true,
-                },
-              },
-            },
-          },
-        },
-      }),
-      prisma.doctor.count({ where }),
-    ]);
-
-    const result = {
-      items: doctors,
-      meta: {
-        page,
-        limit,
-        total,
-        totalPages: Math.ceil(total / limit),
+    // One snapshot: see SNAPSHOT_READ.
+    const { doctors, total, nextSlots } = await prisma.$transaction(
+      async (tx) => {
+        const doctors = await tx.doctor.findMany({
+          where,
+          skip,
+          take: limit,
+          orderBy: [primary, { id: "asc" }],
+          // Only what the public card shows: no email or personal fields (QA-32).
+          include: { user: publicDoctorUserSelect },
+        });
+        return {
+          doctors,
+          total: await tx.doctor.count({ where }),
+          nextSlots: await nextOpenSlots(
+            tx,
+            doctors.map((d) => d.id),
+            slotWindow,
+          ),
+        };
       },
+      { ...SNAPSHOT_READ, ...TX_LIMITS },
+    );
+
+    // The cache holds the public view only, never raw rows.
+    const result: DoctorSearchResult = {
+      items: doctors.map((d) => ({
+        ...toPublicDoctor(d),
+        nextAvailableSlot: nextSlots.get(d.id) ?? null,
+      })),
+      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };
 
-    // Cache the result for 60 seconds
-    try {
-      await redis.setex(cacheKey, 60, JSON.stringify(result));
-    } catch (err) {
-      logger.warn(
-        { error: err },
-        "Redis cache set failed during doctor search",
-      );
+    const ttl = searchTtlSec(result.items, now);
+    if (cacheKey && ttl > 0) {
+      try {
+        await getRedisClient().setex(cacheKey, ttl, JSON.stringify(result));
+      } catch (err) {
+        logger.warn({ error: err }, "Search cache write failed");
+      }
     }
 
     return result;

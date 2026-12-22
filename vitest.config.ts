@@ -14,6 +14,7 @@ export default defineConfig({
     environment: 'node',
     env: { ...testEnv, NODE_ENV: 'test' },
     include: ['tests/**/*.test.ts', 'src/**/*.spec.ts'],
+    setupFiles: ['tests/setup/job-queue.ts'],
     coverage: {
       provider: 'v8',
       reporter: ['text', 'json', 'html'],
@@ -25,18 +26,24 @@ export default defineConfig({
         'prisma.config.ts',
         'vitest.config.ts',
         'eslint.config.mjs',
+        '.github/**',
         'scripts/**',
         'src/server.ts',
+        'src/worker.ts',
         'src/shared/types/**',
       ],
       thresholds: {
-        lines: 75,
-        functions: 70,
-        branches: 65,
-        statements: 75,
+        // Plan Section 6 quality bar (raised in Phase 8).
+        lines: 85,
+        functions: 85,
+        branches: 80,
+        statements: 85,
       },
     },
     testTimeout: 20000,
+    // beforeAll builds the whole Fastify app (plugins, swagger, schemas); give it
+    // headroom on loaded CI runners.
+    hookTimeout: 30000,
   },
   resolve: {
     alias: {

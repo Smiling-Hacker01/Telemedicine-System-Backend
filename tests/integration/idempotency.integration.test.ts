@@ -47,6 +47,11 @@ describe("Idempotency Key Middleware Integration", () => {
     });
     patientToken = regRes.json().data.tokens.accessToken;
     patientId = regRes.json().data.user.id;
+    // Booking needs a verified email (Phase 9); that flow is tested elsewhere.
+    await prisma.user.update({
+      where: { id: patientId },
+      data: { isEmailVerified: true },
+    });
 
     // Create slot
     const slot = await prisma.availabilitySlot.create({

@@ -1,13 +1,15 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { searchService, SearchService } from "./search.service.js";
-import { searchDoctorsSchema } from "./search.schemas.js";
+import type { SearchDoctorsInput } from "./search.schemas.js";
 
 export class SearchController {
   constructor(private service: SearchService = searchService) {}
 
-  searchDoctors = async (request: FastifyRequest, reply: FastifyReply) => {
-    const input = searchDoctorsSchema.parse(request.query);
-    const result = await this.service.searchDoctors(input);
+  searchDoctors = async (
+    request: FastifyRequest<{ Querystring: SearchDoctorsInput }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await this.service.searchDoctors(request.query);
 
     return reply.status(200).send({
       success: true,
