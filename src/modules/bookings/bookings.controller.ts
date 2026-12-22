@@ -1,101 +1,127 @@
 import { FastifyRequest, FastifyReply } from "fastify";
 import { bookingsService, BookingsService } from "./bookings.service.js";
-import {
-  createBookingSchema,
-  cancelBookingSchema,
-  queryBookingsSchema,
+import type {
+  CancelBookingInput,
+  CreateBookingInput,
+  QueryBookingsInput,
+  RescheduleBookingInput,
 } from "./bookings.schemas.js";
-import { saveIdempotentResponse } from "../../shared/middleware/idempotency.middleware.js";
+import { requestMeta } from "../../shared/http/request-meta.js";
+import { toConsultationDto } from "../consultations/consultations.dto.js";
 
 export class BookingsController {
   constructor(private service: BookingsService = bookingsService) {}
 
-  createBooking = async (request: FastifyRequest, reply: FastifyReply) => {
-    const patientId = request.user!.userId;
-    const input = createBookingSchema.parse(request.body);
-    const idempotencyKey = request.headers["idempotency-key"] as
-      string | undefined;
-
+  createBooking = async (
+    request: FastifyRequest<{ Body: CreateBookingInput }>,
+    reply: FastifyReply,
+  ) => {
     const consultation = await this.service.createBooking(
-      patientId,
-      input,
-      idempotencyKey,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      request.user!.userId,
+      request.body,
+      requestMeta(request),
     );
 
-    const responsePayload = {
+    // The idempotency hook stores this response when the request carried a key.
+    return reply.status(201).send({
       success: true,
       message: "Consultation booked successfully. Proceed to payment.",
-      data: { consultation },
-      correlationId: request.correlationId,
-    };
-
-    if (idempotencyKey) {
-      await saveIdempotentResponse(
-        idempotencyKey.trim(),
-        request.url,
-        201,
-        responsePayload,
-        request.body,
-      );
-    }
-
-    return reply.status(201).send(responsePayload);
-  };
-
-  getBookingById = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
-    const consultation = await this.service.getBookingById(id, {
-      userId: request.user!.userId,
-      role: request.user!.role,
-    });
-
-    return reply.status(200).send({
-      success: true,
-      data: { consultation },
+      data: { consultation: toConsultationDto(consultation) },
       correlationId: request.correlationId,
     });
   };
 
-  getMyBookings = async (request: FastifyRequest, reply: FastifyReply) => {
-    const query = queryBookingsSchema.parse(request.query);
-    const result = await this.service.getMyBookings(
-      {
-        userId: request.user!.userId,
-        role: request.user!.role,
-      },
-      query,
+  getBookingById = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const consultation = await this.service.getBookingById(
+      request.params.id,
+      { userId: request.user!.userId, role: request.user!.role },
+      requestMeta(request),
     );
 
     return reply.status(200).send({
       success: true,
-      data: result.items,
+      data: { consultation: toConsultationDto(consultation) },
+      correlationId: request.correlationId,
+    });
+  };
+
+  getBookingByReference = async (
+    request: FastifyRequest<{ Params: { reference: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const consultation = await this.service.getBookingByReference(
+      request.params.reference,
+      { userId: request.user!.userId, role: request.user!.role },
+      requestMeta(request),
+    );
+
+    return reply.status(200).send({
+      success: true,
+      data: { consultation: toConsultationDto(consultation) },
+      correlationId: request.correlationId,
+    });
+  };
+
+  rescheduleBooking = async (
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body: RescheduleBookingInput;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    const consultation = await this.service.rescheduleBooking(
+      request.params.id,
+      request.user!.userId,
+      request.body,
+      requestMeta(request),
+    );
+
+    return reply.status(200).send({
+      success: true,
+      message: "Consultation rescheduled. Your payment is unchanged.",
+      data: { consultation: toConsultationDto(consultation) },
+      correlationId: request.correlationId,
+    });
+  };
+
+  getMyBookings = async (
+    request: FastifyRequest<{ Querystring: QueryBookingsInput }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await this.service.getMyBookings(
+      { userId: request.user!.userId, role: request.user!.role },
+      request.query,
+    );
+
+    return reply.status(200).send({
+      success: true,
+      data: result.items.map((c) => toConsultationDto(c)),
       meta: result.meta,
       correlationId: request.correlationId,
     });
   };
 
-  cancelBooking = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
-    const input = cancelBookingSchema.parse(request.body);
+  cancelBooking = async (
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body: CancelBookingInput;
+    }>,
+    reply: FastifyReply,
+  ) => {
     const consultation = await this.service.cancelBooking(
-      id,
-      {
-        userId: request.user!.userId,
-        role: request.user!.role,
-      },
-      input,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      request.params.id,
+      { userId: request.user!.userId, role: request.user!.role },
+      request.body,
+      requestMeta(request),
     );
 
     return reply.status(200).send({
       success: true,
       message: "Consultation booking cancelled successfully",
-      data: { consultation },
+      data: { consultation: toConsultationDto(consultation) },
       correlationId: request.correlationId,
     });
   };

@@ -3,44 +3,78 @@ import {
   consultationsService,
   ConsultationsService,
 } from "./consultations.service.js";
-import { updateConsultationStatusSchema } from "./consultations.schemas.js";
+import { requestMeta } from "../../shared/http/request-meta.js";
+import { toConsultationDto } from "./consultations.dto.js";
+import type {
+  UpdateConsultationNotesInput,
+  UpdateConsultationStatusInput,
+} from "./consultations.schemas.js";
+
+function viewer(request: FastifyRequest) {
+  return { userId: request.user!.userId, role: request.user!.role };
+}
 
 export class ConsultationsController {
   constructor(private service: ConsultationsService = consultationsService) {}
 
-  updateStatus = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
-    const input = updateConsultationStatusSchema.parse(request.body);
+  updateStatus = async (
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body: UpdateConsultationStatusInput;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    const input = request.body;
     const updated = await this.service.updateStatus(
-      id,
-      {
-        userId: request.user!.userId,
-        role: request.user!.role,
-      },
+      request.params.id,
+      viewer(request),
       input,
-      request.ip,
-      request.headers["user-agent"],
-      request.correlationId,
+      requestMeta(request),
     );
 
     return reply.status(200).send({
       success: true,
       message: `Consultation status transitioned to ${input.status}`,
-      data: { consultation: updated },
+      data: { consultation: toConsultationDto(updated) },
       correlationId: request.correlationId,
     });
   };
 
-  getConsultation = async (request: FastifyRequest, reply: FastifyReply) => {
-    const { id } = request.params as { id: string };
-    const consultation = await this.service.getConsultation(id, {
-      userId: request.user!.userId,
-      role: request.user!.role,
-    });
+  updateNotes = async (
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body: UpdateConsultationNotesInput;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    const updated = await this.service.updateClinicalNotes(
+      request.params.id,
+      viewer(request),
+      request.body,
+      requestMeta(request),
+    );
 
     return reply.status(200).send({
       success: true,
-      data: { consultation },
+      message: "Clinical notes saved",
+      data: { consultation: toConsultationDto(updated) },
+      correlationId: request.correlationId,
+    });
+  };
+
+  getConsultation = async (
+    request: FastifyRequest<{ Params: { id: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const consultation = await this.service.getConsultation(
+      request.params.id,
+      viewer(request),
+      requestMeta(request),
+    );
+
+    return reply.status(200).send({
+      success: true,
+      data: { consultation: toConsultationDto(consultation) },
       correlationId: request.correlationId,
     });
   };
