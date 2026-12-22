@@ -32,7 +32,7 @@ describe("Identity (Phase 9)", () => {
 
   /** Registers through the API; returns the email and the session. */
   async function register(role: "PATIENT" | "DOCTOR" = "PATIENT") {
-    const email = `id9.${uniqueTag()}@test.amrutam.local`;
+    const email = `id9.${uniqueTag()}@test.divish.local`;
     const res = await post("/auth/register", {
       email,
       password: "Phase9-Start-Pass1",
@@ -246,7 +246,7 @@ describe("Identity (Phase 9)", () => {
     it("answers the same for known, unknown and disabled accounts; only a usable account gets mail", async () => {
       const reg = await register();
       const disabled = await data.createPatient({ isActive: false });
-      const unknown = `nobody.${uniqueTag()}@test.amrutam.local`;
+      const unknown = `nobody.${uniqueTag()}@test.divish.local`;
 
       const replies = await Promise.all(
         [reg.email, unknown, disabled.email].map((email) =>
@@ -268,7 +268,7 @@ describe("Identity (Phase 9)", () => {
     });
 
     it("limits reset emails per address", async () => {
-      const email = `limit.${uniqueTag()}@test.amrutam.local`;
+      const email = `limit.${uniqueTag()}@test.divish.local`;
       const codes: number[] = [];
       for (let i = 0; i < 6; i++) {
         codes.push((await post("/auth/forgot-password", { email })).statusCode);

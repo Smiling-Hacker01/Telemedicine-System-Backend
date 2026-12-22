@@ -17,7 +17,7 @@
 
 | Check | Result |
 | :--- | :--- |
-| `npm test` | 21 files, **116 passed, 1 todo**, stable across 3 full runs, now against `amrutam_test` |
+| `npm test` | 21 files, **116 passed, 1 todo**, stable across 3 full runs, now against `divish_test` |
 | Coverage | lines 78.83 %, branches 73.64 %, functions 89.69 % |
 | `npm run typecheck` | Pass |
 | `npm run lint` | Pass (new `eslint.config.mjs`; CI now runs lint) |
@@ -27,9 +27,9 @@
 ## 3. Problems Found While Building the Baseline
 
 ### 3.1 Tests ran against the development database (fixed)
-Importing `@prisma/client` before `src/config/environment.ts` made Prisma auto-load `.env`. dotenv never overrides variables that are already set, so `DATABASE_URL` (and `LOG_LEVEL`) came from `.env`, which points at `amrutam_telemedicine`. Every local test run wrote into the dev database; it held 69 users, most of them leftover test data (`concurrency.doc…`, `pay.doc…`). CI wasn't affected because it has no `.env` file.
+Importing `@prisma/client` before `src/config/environment.ts` made Prisma auto-load `.env`. dotenv never overrides variables that are already set, so `DATABASE_URL` (and `LOG_LEVEL`) came from `.env`, which points at `divish_telemedicine`. Every local test run wrote into the dev database; it held 69 users, most of them leftover test data (`concurrency.doc…`, `pay.doc…`). CI wasn't affected because it has no `.env` file.
 
-**Fix:** `vitest.config.ts` now injects `.env.test` into the worker environment before any module loads, and `tests/unit/test-environment.test.ts` fails if the tests ever point at a database other than `amrutam_test`. The leftover rows in the dev database weren't deleted; it can be cleaned with `prisma migrate reset` whenever you like.
+**Fix:** `vitest.config.ts` now injects `.env.test` into the worker environment before any module loads, and `tests/unit/test-environment.test.ts` fails if the tests ever point at a database other than `divish_test`. The leftover rows in the dev database weren't deleted; it can be cleaned with `prisma migrate reset` whenever you like.
 
 ### 3.2 New findings not in the audit
 - `PAYMENT_PROVIDER` is validated in `environment.ts` but never used (caught by the QA-35 test). Added to QA-35's scope.

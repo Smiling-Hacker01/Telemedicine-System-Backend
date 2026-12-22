@@ -108,7 +108,7 @@ describe("Validation edge cases", () => {
         method: "POST",
         url: "/api/v1/auth/register",
         payload: {
-          email: `phone.${uniqueTag()}@test.amrutam.local`,
+          email: `phone.${uniqueTag()}@test.divish.local`,
           password: "SecurePass123!",
           firstName: "A",
           lastName: "B",

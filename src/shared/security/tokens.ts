@@ -6,9 +6,9 @@ import { durationToSeconds, env } from "../../config/environment.js";
 /**
  * Token formats.
  *
- * - Access token: HS256 JWT, `typ: "access"`, audience `amrutam-api`, signed
+ * - Access token: HS256 JWT, `typ: "access"`, audience `divish-api`, signed
  *   with JWT_ACCESS_SECRET. Carries `ver` (the user's tokenVersion).
- * - MFA ticket: HS256 JWT, `typ: "mfa_challenge"`, audience `amrutam-mfa`,
+ * - MFA ticket: HS256 JWT, `typ: "mfa_challenge"`, audience `divish-mfa`,
  *   signed with the separate JWT_MFA_SECRET, 5 minutes, unique `jti`.
  * - Refresh token: an opaque 256-bit random string. Only its SHA-256 digest
  *   is stored (refresh_tokens.tokenHash).
@@ -16,9 +16,9 @@ import { durationToSeconds, env } from "../../config/environment.js";
  * A token of one kind can never be accepted as another: different secrets,
  * audiences and `typ` values are all checked.
  */
-export const TOKEN_ISSUER = "amrutam-auth";
-const ACCESS_AUDIENCE = "amrutam-api";
-const MFA_AUDIENCE = "amrutam-mfa";
+export const TOKEN_ISSUER = "divish-auth";
+const ACCESS_AUDIENCE = "divish-api";
+const MFA_AUDIENCE = "divish-mfa";
 const MFA_TICKET_TTL_SEC = 5 * 60;
 
 /** Thrown for any token that is malformed, expired, or of the wrong kind. */

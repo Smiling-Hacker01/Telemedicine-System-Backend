@@ -3,7 +3,7 @@ import crypto from "crypto";
 /**
  * Payment webhook signatures (QA-22, decision D6).
  *
- * Header: `x-amrutam-signature: t=<unix seconds>,v1=<hex HMAC-SHA256>`
+ * Header: `x-divish-signature: t=<unix seconds>,v1=<hex HMAC-SHA256>`
  * Signed bytes: `${t}.` followed by the raw request body, exactly as received.
  *
  * Several `v1=` entries may be present (one per active secret while a secret
@@ -12,7 +12,7 @@ import crypto from "crypto";
  * old, captured request from being replayed.
  */
 
-export const SIGNATURE_HEADER = "x-amrutam-signature";
+export const SIGNATURE_HEADER = "x-divish-signature";
 
 export type SignatureCheck =
   | { ok: true; timestamp: number }

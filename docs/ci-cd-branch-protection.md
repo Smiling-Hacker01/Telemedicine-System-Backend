@@ -1,6 +1,6 @@
 # GitHub Actions CI/CD Pipeline & Branch Protection Specification
 
-**Repository:** `Health-System` (Amrutam Telemedicine Backend)  
+**Repository:** `Health-System` (Divish Telemedicine Backend)  
 **Target Protected Branch:** `main`
 
 ---
@@ -25,7 +25,7 @@ graph LR
 
 ## 2. Overview of Automated CI/CD Pipeline
 
-The Amrutam engineering workflow enforces continuous integration quality gates on all pull requests and pushes to `main`. Every code change must pass four mandatory pipeline stages before it can be merged into production:
+The Divish Telemedicine engineering workflow enforces continuous integration quality gates on all pull requests and pushes to `main`. Every code change must pass four mandatory pipeline stages before it can be merged into production:
 
 ```mermaid
 graph LR

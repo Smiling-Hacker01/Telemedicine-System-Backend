@@ -1,4 +1,4 @@
-# Amrutam Telemedicine Backend — Security Checklist & Threat Model
+# Divish Telemedicine Backend — Security Checklist & Threat Model
 
 **Security Standard Compliance:** OWASP Top 10 (2021), DISHA (Digital Information Security in Healthcare Act), HIPAA Security Rule Alignment  
 **Document Classification:** Internal Technical Security Architecture
@@ -7,7 +7,7 @@
 
 ## 1. Threat Modeling (STRIDE Methodology)
 
-| Threat Category | Potential Attack Vector | System Vulnerability | Amrutam Mitigation | Verified In Code / Tests |
+| Threat Category | Potential Attack Vector | System Vulnerability | Divish Telemedicine Mitigation | Verified In Code / Tests |
 | :--- | :--- | :--- | :--- | :--- |
 | **Spoofing** | Adversary impersonates a patient or doctor using stolen credentials or session hijacking. | Weak authentication or predictable session IDs. | - Argon2id / bcrypt (12 salt rounds) password hashing.<br>- RFC 6238 TOTP Multi-Factor Authentication with backup recovery codes.<br>- Short-lived signed JWT access tokens (15m) + secure refresh tokens.<br>- Account lockout after 5 consecutive failed login attempts. | `tests/unit/totp.test.ts`<br>`tests/integration/auth.integration.test.ts` |
 | **Tampering** | Malicious actor modifies medical diagnosis or medication prescription en route or in DB. | Unsigned records, lack of field encryption. | - Field-level **AES-256-GCM** authenticated encryption for all PHI (diagnosis, medications, advice).<br>- HMAC-SHA256 digital signature computed from doctor credentials and prescription body.<br>- Prescriptions are marked immutable (`isImmutable: true`, `version: 1`). | `tests/unit/crypto.test.ts`<br>`tests/integration/prescriptions.integration.test.ts` |
@@ -20,11 +20,11 @@
 
 ## 2. Healthcare Data Classification
 
-Data within the Amrutam platform is strictly categorized into 4 tiers with tailored protection controls:
+Data within the Divish Telemedicine platform is strictly categorized into 4 tiers with tailored protection controls:
 
 ```mermaid
 graph TD
-    Data[Amrutam Platform Data]
+    Data[Divish Telemedicine Platform Data]
     
     Data --> T1[Tier 1: PHI - Protected Health Information]
     Data --> T2[Tier 2: PII - Personally Identifiable Information]

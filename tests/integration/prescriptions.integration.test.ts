@@ -24,7 +24,7 @@ describe("Prescriptions & PHI Security Integration", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `rx.doctor.${Date.now()}@amrutam.co.in`,
+        email: `rx.doctor.${Date.now()}@divish.local`,
         password: "Password123!",
         role: UserRole.DOCTOR,
         firstName: "Dr. Ayurveda",
@@ -52,7 +52,7 @@ describe("Prescriptions & PHI Security Integration", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `rx.patient1.${Date.now()}@amrutam.co.in`,
+        email: `rx.patient1.${Date.now()}@divish.local`,
         password: "Password123!",
         role: UserRole.PATIENT,
         firstName: "Rahul",
@@ -67,7 +67,7 @@ describe("Prescriptions & PHI Security Integration", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `rx.patient2.${Date.now()}@amrutam.co.in`,
+        email: `rx.patient2.${Date.now()}@divish.local`,
         password: "Password123!",
         role: UserRole.PATIENT,
         firstName: "Sneha",

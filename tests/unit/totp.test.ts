@@ -7,7 +7,7 @@ import {
 
 describe("RFC 6238 TOTP Multi-Factor Authentication", () => {
   it("should generate a valid TOTP secret and otpauth URI", () => {
-    const email = "doctor.test@amrutam.co.in";
+    const email = "doctor.test@divish.local";
     const result = generateMfaSecret(email);
 
     expect(result.secretBase32).toBeDefined();
@@ -18,10 +18,10 @@ describe("RFC 6238 TOTP Multi-Factor Authentication", () => {
   });
 
   it("should successfully verify a current TOTP token generated with the secret", () => {
-    const result = generateMfaSecret("patient@amrutam.co.in");
+    const result = generateMfaSecret("patient@divish.local");
 
     const totp = new OTPAuth.TOTP({
-      issuer: "Amrutam Telemedicine",
+      issuer: "Divish Telemedicine",
       algorithm: "SHA1",
       digits: 6,
       period: 30,
@@ -35,7 +35,7 @@ describe("RFC 6238 TOTP Multi-Factor Authentication", () => {
   });
 
   it("should reject invalid or counterfeit TOTP tokens", () => {
-    const result = generateMfaSecret("patient@amrutam.co.in");
+    const result = generateMfaSecret("patient@divish.local");
     const isInvalid = verifyMfaToken("000000", result.encryptedSecret);
 
     expect(isInvalid).toBe(false);

@@ -6,7 +6,7 @@ import { prisma } from "../../src/config/database.js";
 
 describe("Auth & MFA Integration Workflows", () => {
   let app: FastifyInstance;
-  const testEmail = `auth.test.${Date.now()}@amrutam.co.in`;
+  const testEmail = `auth.test.${Date.now()}@divish.local`;
   const testPassword = "SecurePassword123!";
   let userId: string;
   let accessToken: string;
@@ -134,7 +134,7 @@ describe("Auth & MFA Integration Workflows", () => {
 
     // Generate valid TOTP token
     const totp = new OTPAuth.TOTP({
-      issuer: "Amrutam Telemedicine",
+      issuer: "Divish Telemedicine",
       algorithm: "SHA1",
       digits: 6,
       period: 30,

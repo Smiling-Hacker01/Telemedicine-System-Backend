@@ -8,7 +8,7 @@ import { logger } from "../config/logger.js";
 import { env } from "../config/environment.js";
 import { captureError } from "../infrastructure/observability/sentry.js";
 
-const ERROR_TYPE_BASE = "https://api.amrutam.co.in/errors/";
+const ERROR_TYPE_BASE = "https://api.divish.local/errors/";
 
 /** One field-level problem in a 400 response. */
 export interface FieldError {
