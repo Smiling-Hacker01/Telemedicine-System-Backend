@@ -1,4 +1,4 @@
-# Amrutam Telemedicine Backend — Operations & Observability Runbook
+# Divish Telemedicine Backend — Operations & Observability Runbook
 
 **Environment Target:** Production Kubernetes / ECS / Container Cluster  
 **Platform SRE Guide:** Telemedicine Operations, Metrics, Alerting & Incident Response
@@ -7,25 +7,25 @@
 
 ## 1. Observability Architecture Overview
 
-The Amrutam Telemedicine Backend exposes a three-pillar observability framework:
+The Divish Telemedicine Backend exposes a three-pillar observability framework:
 1. **Metrics**: Prometheus instrumentation via the `/metrics` endpoint, collecting standard runtime statistics and custom domain counters and histograms. Scrapes must send `Authorization: Bearer $METRICS_TOKEN`; without a configured token, `/metrics` returns `404` in production. The `route` label is the route pattern (`/api/v1/doctors/:id`), or `UNMATCHED` for unknown URLs, so label cardinality is bounded by the route table. Example scrape config:
 
    ```yaml
    scrape_configs:
-     - job_name: amrutam-backend
+     - job_name: divish-backend
        metrics_path: /metrics
        authorization:
          type: Bearer
-         credentials_file: /etc/prometheus/amrutam-metrics-token
+         credentials_file: /etc/prometheus/divish-metrics-token
        static_configs:
-         - targets: ["amrutam-backend:3000"]
+         - targets: ["divish-backend:3000"]
    ```
 2. **Logs**: Structured JSON logging powered by Pino with automatic sensitive field redaction (`[REDACTED]`) and distributed correlation tracing (`X-Correlation-Id`).
 3. **Probes**: Kubernetes-native liveness (`/healthz`) and readiness (`/readyz`) probes verifying upstream database and Redis cluster connectivity.
 
 ```mermaid
 graph LR
-    App[Amrutam Backend Instance] -->|GET /healthz| KubeletLive[K8s Liveness Probe]
+    App[Divish Telemedicine Backend Instance] -->|GET /healthz| KubeletLive[K8s Liveness Probe]
     App -->|GET /readyz| KubeletReady[K8s Readiness Probe]
     App -->|GET /metrics| PromScraper[Prometheus Server]
     App -->|stdout JSON Logs| FluentBit[FluentBit / Vector Agent]
@@ -70,29 +70,29 @@ graph LR
 
 | Metric Name | Type | Labels | Description / SLA Alert Rule |
 | :--- | :--- | :--- | :--- |
-| `amrutam_http_request_duration_seconds` | Histogram | `method`, `route`, `status_code` | Latency distribution of HTTP requests. Alert if p95 > 200ms on reads or > 500ms on writes for 5 minutes. |
-| `amrutam_consultation_bookings_total` | Counter | `status` | Cumulative consultation bookings created. Tracks booking volume. |
-| `amrutam_prescriptions_issued_total` | Counter | None | Cumulative digital prescriptions issued by doctors. |
-| `amrutam_payment_transactions_total` | Counter | `status`, `provider` | Payment webhook outcomes (`PAYMENT_SUCCESS`, `REFUND_PROCESSED`, `REFUND_FAILED`, `DISPUTE_UPDATED`, ...). |
-| `amrutam_chat_connections` | Gauge | None | Open chat sockets on this instance. |
-| `amrutam_chat_messages_total` | Counter | None | Chat messages stored. |
-| `amrutam_active_availability_slots` | Gauge | None | Real-time gauge of open availability slots across all doctors. |
-| `amrutam_nodejs_heap_size_used_bytes` | Gauge | None | Node.js V8 memory utilization. Alert if > 85% of container limit. |
+| `divish_http_request_duration_seconds` | Histogram | `method`, `route`, `status_code` | Latency distribution of HTTP requests. Alert if p95 > 200ms on reads or > 500ms on writes for 5 minutes. |
+| `divish_consultation_bookings_total` | Counter | `status` | Cumulative consultation bookings created. Tracks booking volume. |
+| `divish_prescriptions_issued_total` | Counter | None | Cumulative digital prescriptions issued by doctors. |
+| `divish_payment_transactions_total` | Counter | `status`, `provider` | Payment webhook outcomes (`PAYMENT_SUCCESS`, `REFUND_PROCESSED`, `REFUND_FAILED`, `DISPUTE_UPDATED`, ...). |
+| `divish_chat_connections` | Gauge | None | Open chat sockets on this instance. |
+| `divish_chat_messages_total` | Counter | None | Chat messages stored. |
+| `divish_active_availability_slots` | Gauge | None | Real-time gauge of open availability slots across all doctors. |
+| `divish_nodejs_heap_size_used_bytes` | Gauge | None | Node.js V8 memory utilization. Alert if > 85% of container limit. |
 
 ### Key Prometheus Query Examples
 
 ```promql
 # 1. 95th Percentile Read Latency (SLA: < 200ms)
-histogram_quantile(0.95, sum(rate(amrutam_http_request_duration_seconds_bucket{method="GET"}[5m])) by (le)) * 1000
+histogram_quantile(0.95, sum(rate(divish_http_request_duration_seconds_bucket{method="GET"}[5m])) by (le)) * 1000
 
 # 2. 95th Percentile Write Latency (SLA: < 500ms)
-histogram_quantile(0.95, sum(rate(amrutam_http_request_duration_seconds_bucket{method=~"POST|PATCH|PUT"}[5m])) by (le)) * 1000
+histogram_quantile(0.95, sum(rate(divish_http_request_duration_seconds_bucket{method=~"POST|PATCH|PUT"}[5m])) by (le)) * 1000
 
 # 3. Overall HTTP Error Rate Percentage
-(sum(rate(amrutam_http_request_duration_seconds_count{status_code=~"5.."}[5m])) / sum(rate(amrutam_http_request_duration_seconds_count[5m]))) * 100
+(sum(rate(divish_http_request_duration_seconds_count{status_code=~"5.."}[5m])) / sum(rate(divish_http_request_duration_seconds_count[5m]))) * 100
 
 # 4. Hourly Booking Rate
-sum(increase(amrutam_consultation_bookings_total[1h]))
+sum(increase(divish_consultation_bookings_total[1h]))
 ```
 
 ---
@@ -130,15 +130,15 @@ sum(increase(amrutam_consultation_bookings_total[1h]))
   2. Inspect raw webhook payload for encoding/newline discrepancies.
 - **Remediation**:
   - Re-synchronize the webhook signing secret with the payment provider portal.
-  - Check correlation ID logs in Grafana Loki: `{app="amrutam"} |= "Invalid webhook signature"`.
+  - Check correlation ID logs in Grafana Loki: `{app="divish"} |= "Invalid webhook signature"`.
 
 ### Runbook 4: Background Jobs Failing or Not Running
 - **Symptom**: emails or SMS not arriving; unpaid bookings not expiring; `Job gave up` log lines; Sentry events tagged `job`.
-- **Model**: the API enqueues on the BullMQ queue `amrutam-jobs` (Redis keys `${REDIS_KEY_PREFIX}bull:amrutam-jobs:*`); one or more worker processes (`node dist/worker.js`) run the jobs. A job is retried `JOB_MAX_ATTEMPTS` times with exponential backoff (5 s, 10 s, 20 s, ...). A bad payload, a refused recipient or another 4xx outcome fails at once. A job that gives up stays in the queue's failed set (the dead letters) for 7 days; completed jobs are kept for 1 hour.
+- **Model**: the API enqueues on the BullMQ queue `divish-jobs` (Redis keys `${REDIS_KEY_PREFIX}bull:divish-jobs:*`); one or more worker processes (`node dist/worker.js`) run the jobs. A job is retried `JOB_MAX_ATTEMPTS` times with exponential backoff (5 s, 10 s, 20 s, ...). A bad payload, a refused recipient or another 4xx outcome fails at once. A job that gives up stays in the queue's failed set (the dead letters) for 7 days; completed jobs are kept for 1 hour.
 - **Diagnosis**:
-  1. Is a worker running? Its log shows `Job worker started`; recurring schedules exist: `redis-cli KEYS "amrutam:bull:amrutam-jobs:repeat:*"` → `bookings.maintenance`, `files.cleanup`, `auth.tokens.cleanup`, `availability.generate`.
-  2. Backlog and dead letters: `redis-cli LLEN amrutam:bull:amrutam-jobs:wait`, `redis-cli ZCARD amrutam:bull:amrutam-jobs:failed`.
-  3. Why a job failed: `redis-cli HGET amrutam:bull:amrutam-jobs:<jobId> failedReason` (payloads may hold an email address or phone number, and verification or password-reset emails hold a live link until it expires: treat Redis as sensitive).
+  1. Is a worker running? Its log shows `Job worker started`; recurring schedules exist: `redis-cli KEYS "divish:bull:divish-jobs:repeat:*"` → `bookings.maintenance`, `files.cleanup`, `auth.tokens.cleanup`, `availability.generate`.
+  2. Backlog and dead letters: `redis-cli LLEN divish:bull:divish-jobs:wait`, `redis-cli ZCARD divish:bull:divish-jobs:failed`.
+  3. Why a job failed: `redis-cli HGET divish:bull:divish-jobs:<jobId> failedReason` (payloads may hold an email address or phone number, and verification or password-reset emails hold a live link until it expires: treat Redis as sensitive).
 - **Remediation**:
   - Start or scale workers (they share the queue; schedules are created once whatever the number of workers).
   - SMTP down: fix the server; failed jobs can be retried from code (`(await queue.getJob(id)).retry()`) once it is back.
@@ -172,7 +172,7 @@ sum(increase(amrutam_consultation_bookings_total[1h]))
 - **A doctor has no new slots**: check that a worker is running (Runbook 4), that the account is active, and that the template's effective dates cover the period. Changing the template (`PATCH /availability/templates/:id`) also applies it at once.
 - **The job is in the dead letters**: `Could not generate slots` in the worker log names each doctor that failed; the others were done. Running it again is safe.
 - **A slot is missing on one day**: the doctor cancelled it (`availability_slots."cancelledAt"` is set), or it overlaps another slot. Creating the slot by hand re-opens it.
-- **Changing the specialties catalogue**: add a migration, then `redis-cli DEL "amrutam:specialties:v1"` (or wait for `CACHE_DEFAULT_TTL_SEC`).
+- **Changing the specialties catalogue**: add a migration, then `redis-cli DEL "divish:specialties:v1"` (or wait for `CACHE_DEFAULT_TTL_SEC`).
 - **Deactivating a doctor** hides them and stops new bookings at once. Their existing bookings stay: list them with `GET /admin/bookings?doctorId=` and cancel them, which refunds the patients.
 
 ### Runbook 9: Calls and Chat

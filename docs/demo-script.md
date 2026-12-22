@@ -1,4 +1,4 @@
-# Amrutam Telemedicine Backend — 5-Minute Demonstration Script
+# Divish Telemedicine Backend — 5-Minute Demonstration Script
 
 **Video Target Duration:** Exactly 5 Minutes (00:00 – 05:00)  
 **Presenter:** Backend Engineering Lead  
@@ -28,7 +28,7 @@
 ### Segment 1: Architecture Blueprint & Production Standards (00:00 – 00:45)
 - **Visual**: Show `README.md` and the architecture diagram in `docs/architecture.md`.
 - **Narration**:
-  > *"Hello, welcome to the demonstration of Amrutam's Telemedicine Backend. Built with Node.js 22, strict TypeScript, Fastify v5, PostgreSQL 16, and Redis 7, this platform is engineered for 100,000 daily consultations. It adheres to strict separation of concerns across 9 domain modules, zero double-booking via pessimistic database row locks, AES-256-GCM encrypted medical records, and automated CI/CD quality gates."*
+  > *"Hello, welcome to the demonstration of the Divish Telemedicine Backend. Built with Node.js 22, strict TypeScript, Fastify v5, PostgreSQL 16, and Redis 7, this platform is engineered for 100,000 daily consultations. It adheres to strict separation of concerns across 9 domain modules, zero double-booking via pessimistic database row locks, AES-256-GCM encrypted medical records, and automated CI/CD quality gates."*
 - **Action**: Highlight the Swagger interactive documentation at `http://localhost:3000/docs`.
 
 ---

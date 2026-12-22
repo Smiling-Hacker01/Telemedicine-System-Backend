@@ -106,7 +106,7 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     specialty = `Scan${tag}`;
 
     users.patient = await data.createPatient({
-      email: `scan.patient.${tag}@test.amrutam.local`,
+      email: `scan.patient.${tag}@test.divish.local`,
     });
     await prisma.profile.update({
       where: { userId: users.patient.id },

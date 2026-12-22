@@ -22,7 +22,7 @@ describe("Doctor Availability & Consultation Workflows", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `avail.doc.${Date.now()}@amrutam.co.in`,
+        email: `avail.doc.${Date.now()}@divish.local`,
         password: "Password123!",
         role: UserRole.DOCTOR,
         firstName: "Dr. Availability",
@@ -56,7 +56,7 @@ describe("Doctor Availability & Consultation Workflows", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `avail.patient.${Date.now()}@amrutam.co.in`,
+        email: `avail.patient.${Date.now()}@divish.local`,
         password: "Password123!",
         role: UserRole.PATIENT,
         firstName: "Test",

@@ -668,8 +668,8 @@ describe("inline job queue", () => {
       removeOnComplete: { age: 3600 },
       removeOnFail: { age: 7 * 24 * 3600 },
     });
-    expect(bullPrefix("amrutam:")).toBe("amrutam:bull");
-    expect(bullPrefix("amrutam:test::")).toBe("amrutam:test:bull");
+    expect(bullPrefix("divish:")).toBe("divish:bull");
+    expect(bullPrefix("divish:test::")).toBe("divish:test:bull");
     expect(bullPrefix("plain")).toBe("plain:bull");
   });
 });

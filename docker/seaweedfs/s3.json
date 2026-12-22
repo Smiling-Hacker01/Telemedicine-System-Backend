@@ -1,11 +1,11 @@
 {
   "identities": [
     {
-      "name": "amrutam-backend",
+      "name": "divish-backend",
       "credentials": [
         {
-          "accessKey": "amrutam_s3_dev",
-          "secretKey": "amrutam_s3_dev_secret_change_me"
+          "accessKey": "divish_s3_dev",
+          "secretKey": "divish_s3_dev_secret_change_me"
         }
       ],
       "actions": ["Admin", "Read", "List", "Tagging", "Write"]

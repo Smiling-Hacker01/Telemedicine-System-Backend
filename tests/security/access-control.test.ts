@@ -20,7 +20,7 @@ describe("Security & Access Control Tests (OWASP Top 10)", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `sec.patient.${Date.now()}@amrutam.co.in`,
+        email: `sec.patient.${Date.now()}@divish.local`,
         password: "Password123!",
         role: UserRole.PATIENT,
         firstName: "Sec",
@@ -35,7 +35,7 @@ describe("Security & Access Control Tests (OWASP Top 10)", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `sec.doc.${Date.now()}@amrutam.co.in`,
+        email: `sec.doc.${Date.now()}@divish.local`,
         password: "Password123!",
         role: UserRole.DOCTOR,
         firstName: "Dr. Sec",

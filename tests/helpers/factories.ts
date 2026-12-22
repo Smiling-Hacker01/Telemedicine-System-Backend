@@ -74,7 +74,7 @@ export class TestData {
     const tag = uniqueTag();
     const user = await prisma.user.create({
       data: {
-        email: (opts.email ?? `user.${tag}@test.amrutam.local`).toLowerCase(),
+        email: (opts.email ?? `user.${tag}@test.divish.local`).toLowerCase(),
         passwordHash: await testPasswordHash(),
         role: opts.role ?? UserRole.PATIENT,
         isActive: opts.isActive ?? true,

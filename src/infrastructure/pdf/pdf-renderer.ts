@@ -122,8 +122,8 @@ export function renderPdf(spec: PdfDocumentSpec): Promise<Buffer> {
       margin: 56,
       info: {
         Title: spec.title,
-        Producer: "Amrutam",
-        Creator: "Amrutam",
+        Producer: "Divish Telemedicine",
+        Creator: "Divish Telemedicine",
         CreationDate: spec.createdAt ?? new Date(),
       },
     });

@@ -36,7 +36,7 @@ Bug fixes are only as trustworthy as the tests behind them, so this comes first.
 
 | Step | Work | Verified by |
 | :--- | :--- | :--- |
-| 0.1 | Start `docker compose up -d postgres redis`, create `amrutam_test`, run `prisma migrate deploy` and the full suite. **Record the baseline**: which tests pass today and the coverage numbers. | Baseline report saved to `docs/remediation/baseline.md` |
+| 0.1 | Start `docker compose up -d postgres redis`, create `divish_test`, run `prisma migrate deploy` and the full suite. **Record the baseline**: which tests pass today and the coverage numbers. | Baseline report saved to `docs/remediation/baseline.md` |
 | 0.1b | Fix the broken tooling the baseline found: `npm run lint` fails (ESLint 9 needs `eslint.config.js`, and `--ext` was removed), and Prettier fails on CRLF working copies. Add `eslint.config.js` (typescript-eslint flat config), `.gitattributes` (`* text=auto eol=lf`), and a lint step in CI. | `npm run lint` and `format:check` pass locally and in CI |
 | 0.2 | Add `tests/helpers/`: data factories (`createPatient`, `createDoctor({verified})`, `createSlot`, `createBooking`), `authHeader(user)`, `signedWebhook(...)`, and a per-test-file DB cleanup that deletes only the rows that file created. Tests must be able to run in parallel. | The regression suite (0.5) is built entirely on the helpers and runs in parallel. Existing integration tests are moved onto the helpers in the phase that touches their module. |
 | 0.3 | Add a `tests/e2e/` suite with an empty journey skeleton (Section 5), plus a `test:e2e` CI step. | The CI job runs it |
@@ -206,7 +206,7 @@ Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
 
 **Design**
 - **Verify the raw body:** add a content-type parser scoped to the webhook plugin that keeps the raw `Buffer`. The HMAC is computed over those exact bytes, and the payload is parsed and validated afterwards.
-- **Timestamp in the signature** (decision D6): the header becomes `x-amrutam-signature: t=<unix>,v1=<hex>` over `${t}.${rawBody}`, with a ±5 min tolerance to stop replays. The old format is dropped (nothing is deployed). When the Razorpay adapter lands (Phase 12), its own `X-Razorpay-Signature` check is a separate provider-specific verifier behind the same webhook pipeline.
+- **Timestamp in the signature** (decision D6): the header becomes `x-divish-signature: t=<unix>,v1=<hex>` over `${t}.${rawBody}`, with a ±5 min tolerance to stop replays. The old format is dropped (nothing is deployed). When the Razorpay adapter lands (Phase 12), its own `X-Razorpay-Signature` check is a separate provider-specific verifier behind the same webhook pipeline.
 - **Event dedup:** a new `payment_webhook_events` table with `eventId` unique. Insert it first in the transaction; on a conflict return `IDEMPOTENT_IGNORE`.
 - **Payment state machine:** `INITIATED → PENDING → SUCCESS | FAILED`, `FAILED → SUCCESS` (retry), `SUCCESS → REFUND_PENDING → REFUNDED`. Anything else is ignored and audited as `OUT_OF_ORDER`. The payment and consultation rows are locked with `FOR UPDATE`.
 - **Amount check:** compare with Decimal at 2 dp (`Prisma.Decimal.equals`) and require the currency to match. A mismatch → payment `FAILED` with reason `AMOUNT_MISMATCH`, audited, and the consultation is **not** scheduled.
@@ -225,7 +225,7 @@ Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
 
 **As built (2026-12-20)**
 - **Webhook pipeline:** the webhook route lives in its own Fastify context whose only body parser keeps the raw `Buffer` (64 KiB limit). The order is fixed: check the signature over the raw bytes (`401`), then require `application/json` (`415`), then parse (`400 MALFORMED_JSON_BODY`), then validate (`400 REQUEST_VALIDATION_FAILED`). An unsigned request therefore learns nothing about the body rules.
-- **Signature:** `x-amrutam-signature: t=<unix>,v1=<hex>` over `.` plus the raw body. Several `v1` entries are accepted, so the secret can be rotated without downtime. The tolerance is `PAYMENT_WEBHOOK_TOLERANCE_SEC` (default 300) in both directions.
+- **Signature:** `x-divish-signature: t=<unix>,v1=<hex>` over `.` plus the raw body. Several `v1` entries are accepted, so the secret can be rotated without downtime. The tolerance is `PAYMENT_WEBHOOK_TOLERANCE_SEC` (default 300) in both directions.
 - **Dedup and ordering:** `payment_webhook_events` (unique `eventId`, with `eventType`, `paymentId` and `outcome`). The row is inserted with `ON CONFLICT DO NOTHING` as the first statement of the transaction, so concurrent copies of one event produce a single effect (tested with 5 at once). The transaction then locks slot → consultation → payment, the Phase 3 order, so a cancellation racing a success webhook is serialised and always ends `CANCELLED` with a refund pending.
 - **Effects** come from a pure `decideWebhookEffect` (exhaustively unit tested). Outcomes: `PAYMENT_SUCCESS`, `PAYMENT_FAILED`, `REFUND_PENDING` (paid after cancellation or expiry), `REFUND_PROCESSED`, `IDEMPOTENT_IGNORE` (same event, or the same effect already applied), `OUT_OF_ORDER`, `AMOUNT_MISMATCH`, `DUPLICATE_TRANSACTION` (the provider transaction id already belongs to another payment), `EVENT_UNHANDLED` and `PAYMENT_NOT_FOUND`. All of these are `200`, so the provider stops retrying, and every abnormal one is audited. A payment that arrives after the hold passed but before the expiry job ran still confirms the booking.
 - **Payment state machine:** `FAILED → PENDING` (re-initiate) and `FAILED → SUCCESS` are retries. `refund.processed` must match the amount. Payment metadata keeps `failureReason`, `refundTransactionId` and the last event.
@@ -314,7 +314,7 @@ Phases 8–13 are specified in [Section 4b](#4b-audit-gap-features-phases-813).
 | 47 (seed) | Seed uses `upsert` everywhere with stable natural keys | `db:seed` twice → no error and the same row counts |
 
 **As built (2026-12-20)**
-- **Metric labels (QA-48a):** `route` is the matched route pattern, or `UNMATCHED` (`routeLabel()`), so the number of series is bounded by the route table. 500 unknown URLs add only `UNMATCHED`, and an id never appears in a label. The unused `amrutam_active_availability_slots` gauge (never set) is removed.
+- **Metric labels (QA-48a):** `route` is the matched route pattern, or `UNMATCHED` (`routeLabel()`), so the number of series is bounded by the route table. 500 unknown URLs add only `UNMATCHED`, and an id never appears in a label. The unused `divish_active_availability_slots` gauge (never set) is removed.
 - **`/metrics` access (QA-48b):** new optional `METRICS_TOKEN` (min 32 characters, distinct from every other secret).
   - When it is set, a scrape needs `Authorization: Bearer <token>`, compared in constant time over SHA-256 digests. Anything else is `401 UNAUTHORIZED` with `WWW-Authenticate: Bearer realm="metrics"`.
   - Unset in production, `/metrics` is a `404`; unset elsewhere, it is open.

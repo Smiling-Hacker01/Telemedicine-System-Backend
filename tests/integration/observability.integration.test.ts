@@ -48,7 +48,7 @@ describe("Phase 7 — observability (integration)", () => {
     new Set(
       [
         ...body.matchAll(
-          /^amrutam_http_request_duration_seconds_count\{[^}]*route="([^"]*)"/gm,
+          /^divish_http_request_duration_seconds_count\{[^}]*route="([^"]*)"/gm,
         ),
       ].map((m) => m[1]!),
     );
@@ -79,7 +79,7 @@ describe("Phase 7 — observability (integration)", () => {
         expect(res.statusCode).toBe(401);
         expect(res.json().errorCode).toBe("UNAUTHORIZED");
         expect(res.headers["www-authenticate"]).toBe('Bearer realm="metrics"');
-        expect(res.body).not.toContain("amrutam_");
+        expect(res.body).not.toContain("divish_");
       }
     });
 
@@ -91,7 +91,7 @@ describe("Phase 7 — observability (integration)", () => {
       });
       expect(res.statusCode).toBe(200);
       expect(res.headers["content-type"]).toContain("text/plain");
-      expect(res.body).toContain("amrutam_process_cpu");
+      expect(res.body).toContain("divish_process_cpu");
     });
 
     it("is disabled (404) in production when no token is configured", async () => {
@@ -100,7 +100,7 @@ describe("Phase 7 — observability (integration)", () => {
         async () => {
           const res = await app.inject({ method: "GET", url: "/metrics" });
           expect(res.statusCode).toBe(404);
-          expect(res.body).not.toContain("amrutam_");
+          expect(res.body).not.toContain("divish_");
         },
       );
     });

@@ -18,7 +18,7 @@ describe("Idempotency Key Middleware Integration", () => {
     // Create doctor
     const doc = await prisma.user.create({
       data: {
-        email: `idempotent.doc.${Date.now()}@amrutam.co.in`,
+        email: `idempotent.doc.${Date.now()}@divish.local`,
         passwordHash: "dummy",
         role: UserRole.DOCTOR,
         doctor: {
@@ -39,7 +39,7 @@ describe("Idempotency Key Middleware Integration", () => {
       method: "POST",
       url: "/api/v1/auth/register",
       payload: {
-        email: `idempotent.patient.${Date.now()}@amrutam.co.in`,
+        email: `idempotent.patient.${Date.now()}@divish.local`,
         password: "Password123!",
         firstName: "Idem",
         lastName: "Patient",

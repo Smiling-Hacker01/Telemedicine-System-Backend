@@ -65,7 +65,7 @@ const environmentSchema = z.object({
   // Redis
   REDIS_URL: z.string().url(),
   // Prepended to every Redis key by the client (ioredis keyPrefix).
-  REDIS_KEY_PREFIX: z.string().max(64).default("amrutam:"),
+  REDIS_KEY_PREFIX: z.string().max(64).default("divish:"),
   // TTL of cached read models (search results).
   CACHE_DEFAULT_TTL_SEC: z.coerce
     .number()
@@ -96,7 +96,7 @@ const environmentSchema = z.object({
   PASSWORD_SALT_ROUNDS: z.coerce.number().default(12),
 
   // MFA
-  MFA_APP_NAME: z.string().default("Amrutam Telemedicine"),
+  MFA_APP_NAME: z.string().default("Divish Telemedicine"),
   MFA_ENCRYPTION_KEY: z
     .string()
     .length(64, "MFA_ENCRYPTION_KEY must be a 64-char hex string (32 bytes)"),
@@ -147,7 +147,11 @@ const environmentSchema = z.object({
   PLATFORM_FEE_PERCENT: percent.default(20),
 
   // Printed on invoices. Prices include GST; at 0 the service is exempt.
-  INVOICE_SELLER_NAME: z.string().min(2).max(200).default("Amrutam"),
+  INVOICE_SELLER_NAME: z
+    .string()
+    .min(2)
+    .max(200)
+    .default("Divish Telemedicine"),
   INVOICE_SELLER_ADDRESS: z.string().max(500).optional(),
   INVOICE_GSTIN: z
     .string()
@@ -189,7 +193,10 @@ const environmentSchema = z.object({
   SMTP_SECURE: flag(false),
   SMTP_USER: z.string().min(1).optional(),
   SMTP_PASSWORD: z.string().min(1).optional(),
-  MAIL_FROM: z.string().min(3).default("Amrutam <no-reply@amrutam.local>"),
+  MAIL_FROM: z
+    .string()
+    .min(3)
+    .default("Divish Telemedicine <no-reply@divish.local>"),
 
   // Links in emails (verify email, reset password) point at this web app.
   APP_PUBLIC_URL: z
@@ -226,7 +233,7 @@ const environmentSchema = z.object({
   // container hostname inside Docker). Presigned URLs are built for it.
   S3_PUBLIC_ENDPOINT: z.string().url().optional(),
   S3_REGION: z.string().min(1).default("ap-south-1"),
-  S3_BUCKET: z.string().min(3).max(63).default("amrutam-files"),
+  S3_BUCKET: z.string().min(3).max(63).default("divish-files"),
   S3_ACCESS_KEY_ID: z.string().min(1),
   S3_SECRET_ACCESS_KEY: z.string().min(1),
   S3_FORCE_PATH_STYLE: flag(false),

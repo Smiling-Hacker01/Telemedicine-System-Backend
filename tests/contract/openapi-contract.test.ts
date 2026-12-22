@@ -51,7 +51,7 @@ describe("OpenAPI Contract & Observability Health Endpoints", () => {
 
     expect(res.statusCode).toBe(200);
     expect(res.headers["content-type"]).toContain("text/plain");
-    expect(res.body).toContain("amrutam_");
+    expect(res.body).toContain("divish_");
   });
 
   it("Swagger Documentation: /docs/json should return valid OpenAPI 3.x schema", async () => {
@@ -63,7 +63,7 @@ describe("OpenAPI Contract & Observability Health Endpoints", () => {
     expect(res.statusCode).toBe(200);
     const schema = res.json();
     expect(schema.openapi).toMatch(/^3\./);
-    expect(schema.info.title).toBe("Amrutam Telemedicine Backend API");
+    expect(schema.info.title).toBe("Divish Telemedicine Backend API");
     expect(schema.paths).toBeDefined();
   });
 

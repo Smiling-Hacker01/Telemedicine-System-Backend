@@ -17,7 +17,7 @@ const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => ESCAPES[c]!);
 export function verificationPage(v: PrescriptionVerificationDto): string {
   let heading = "Not a valid prescription";
   let body =
-    "<p>This code does not belong to a prescription issued by Amrutam. Do not dispense from it.</p>";
+    "<p>This code does not belong to a prescription issued by Divish Telemedicine. Do not dispense from it.</p>";
   if (v.valid) {
     const issued = new Intl.DateTimeFormat("en-IN", {
       timeZone: env.DEFAULT_TIMEZONE,

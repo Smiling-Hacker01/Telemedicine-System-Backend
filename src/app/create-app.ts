@@ -131,7 +131,7 @@ export async function createApp(): Promise<FastifyInstance> {
       "Authorization",
       "X-Correlation-Id",
       "Idempotency-Key",
-      "x-amrutam-signature",
+      "x-divish-signature",
     ],
     exposedHeaders: ["X-Correlation-Id", "X-Idempotent-Replay"],
     credentials: true,
@@ -161,13 +161,13 @@ export async function createApp(): Promise<FastifyInstance> {
       ),
     openapi: {
       info: {
-        title: "Amrutam Telemedicine Backend API",
+        title: "Divish Telemedicine Backend API",
         description:
-          "Production-grade RESTful API specification for Amrutam Telemedicine System covering authentication, doctor profiles, atomic booking, consultation lifecycle, encrypted prescriptions, and payment reconciliation.",
+          "Production-grade RESTful API specification for Divish Telemedicine System covering authentication, doctor profiles, atomic booking, consultation lifecycle, encrypted prescriptions, and payment reconciliation.",
         version: "1.0.0",
         contact: {
-          name: "Amrutam Engineering Team",
-          email: "engineering@amrutam.co.in",
+          name: "Divish Telemedicine Engineering Team",
+          email: "engineering@divish.local",
         },
       },
       // Relative, so the committed document does not depend on PORT.

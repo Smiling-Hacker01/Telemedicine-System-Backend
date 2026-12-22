@@ -102,15 +102,15 @@ describe("Auth security (Phase 2)", () => {
       const base = { typ: "mfa_challenge" };
       const expired = jwt.sign(base, env.JWT_MFA_SECRET, {
         subject: user.id,
-        audience: "amrutam-mfa",
-        issuer: "amrutam-auth",
+        audience: "divish-mfa",
+        issuer: "divish-auth",
         jwtid: uniqueTag(),
         expiresIn: -10,
       });
       const wrongSecret = jwt.sign(base, env.JWT_ACCESS_SECRET, {
         subject: user.id,
-        audience: "amrutam-mfa",
-        issuer: "amrutam-auth",
+        audience: "divish-mfa",
+        issuer: "divish-auth",
         jwtid: uniqueTag(),
         expiresIn: 300,
       });
@@ -131,11 +131,11 @@ describe("Auth security (Phase 2)", () => {
         ver: 0,
         mfaVerified: true,
       };
-      const opts = { subject: user.id, issuer: "amrutam-auth", expiresIn: 300 };
+      const opts = { subject: user.id, issuer: "divish-auth", expiresIn: 300 };
       const forged = [
         jwt.sign({ ...claims, typ: "refresh" }, env.JWT_ACCESS_SECRET, {
           ...opts,
-          audience: "amrutam-api",
+          audience: "divish-api",
         }),
         jwt.sign({ ...claims, typ: "access" }, env.JWT_ACCESS_SECRET, {
           ...opts,
@@ -143,11 +143,11 @@ describe("Auth security (Phase 2)", () => {
         }),
         jwt.sign({ ...claims, typ: "access" }, env.JWT_MFA_SECRET, {
           ...opts,
-          audience: "amrutam-api",
+          audience: "divish-api",
         }),
         jwt.sign({ ...claims, typ: "access" }, "", {
           ...opts,
-          audience: "amrutam-api",
+          audience: "divish-api",
           algorithm: "none",
         }),
         // The pre-Phase-2 format: no typ, aud or ver.
@@ -175,7 +175,7 @@ describe("Auth security (Phase 2)", () => {
   describe("QA-02 registration roles", () => {
     const register = (role?: string) =>
       post("/register", {
-        email: `role.${uniqueTag()}@test.amrutam.local`,
+        email: `role.${uniqueTag()}@test.divish.local`,
         password: TEST_PASSWORD,
         firstName: "R",
         lastName: "L",

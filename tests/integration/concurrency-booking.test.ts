@@ -12,7 +12,7 @@ describe("Concurrency & Race-Condition Safe Booking", () => {
     // 1. Create a test doctor
     const doctorUser = await prisma.user.create({
       data: {
-        email: `concurrency.doc.${Date.now()}@amrutam.co.in`,
+        email: `concurrency.doc.${Date.now()}@divish.local`,
         passwordHash: "dummy_hash",
         role: UserRole.DOCTOR,
         profile: {
@@ -35,7 +35,7 @@ describe("Concurrency & Race-Condition Safe Booking", () => {
     for (let i = 0; i < 10; i++) {
       const patient = await prisma.user.create({
         data: {
-          email: `patient.concurrent.${i}.${Date.now()}@amrutam.co.in`,
+          email: `patient.concurrent.${i}.${Date.now()}@divish.local`,
           passwordHash: "dummy_hash",
           role: UserRole.PATIENT,
           profile: {
