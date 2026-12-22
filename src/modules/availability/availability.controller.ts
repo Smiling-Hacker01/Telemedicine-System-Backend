@@ -8,6 +8,7 @@ import type {
   CreateSlotInput,
   QuerySlotsInput,
 } from "./availability.schemas.js";
+import { requestMeta } from "../../shared/http/request-meta.js";
 
 export class AvailabilityController {
   constructor(private service: AvailabilityService = availabilityService) {}
@@ -17,7 +18,11 @@ export class AvailabilityController {
     reply: FastifyReply,
   ) => {
     const userId = request.user!.userId;
-    const slot = await this.service.createSlot(userId, request.body);
+    const slot = await this.service.createSlot(
+      userId,
+      request.body,
+      requestMeta(request),
+    );
 
     return reply.status(201).send({
       success: true,
@@ -32,11 +37,15 @@ export class AvailabilityController {
     reply: FastifyReply,
   ) => {
     const userId = request.user!.userId;
-    const result = await this.service.bulkCreateSlots(userId, request.body);
+    const result = await this.service.bulkCreateSlots(
+      userId,
+      request.body,
+      requestMeta(request),
+    );
 
     return reply.status(201).send({
       success: true,
-      message: `Successfully created ${result.createdCount} availability slots`,
+      message: `Created ${result.created}, re-opened ${result.reactivated} and skipped ${result.skipped} overlapping slots`,
       data: result,
       correlationId: request.correlationId,
     });
@@ -46,11 +55,12 @@ export class AvailabilityController {
     request: FastifyRequest<{ Querystring: QuerySlotsInput }>,
     reply: FastifyReply,
   ) => {
-    const slots = await this.service.getSlots(request.query);
+    const result = await this.service.getSlots(request.query);
 
     return reply.status(200).send({
       success: true,
-      data: { slots, count: slots.length },
+      data: result.items,
+      meta: result.meta,
       correlationId: request.correlationId,
     });
   };
@@ -60,7 +70,11 @@ export class AvailabilityController {
     reply: FastifyReply,
   ) => {
     const userId = request.user!.userId;
-    const slot = await this.service.cancelSlot(userId, request.params.id);
+    const slot = await this.service.cancelSlot(
+      userId,
+      request.params.id,
+      requestMeta(request),
+    );
 
     return reply.status(200).send({
       success: true,

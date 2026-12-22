@@ -13,6 +13,8 @@ export interface AuthState {
   isActive: boolean;
   role: UserRole;
   tokenVersion: number;
+  /** Gates booking (patients) and credential submission (doctors). */
+  isEmailVerified: boolean;
 }
 
 /** Database access, kept on an object so tests can simulate failures. */
@@ -20,19 +22,30 @@ export const authStateLoader = {
   load(userId: string): Promise<AuthState | null> {
     return prisma.user.findUnique({
       where: { id: userId },
-      select: { isActive: true, role: true, tokenVersion: true },
+      select: {
+        isActive: true,
+        role: true,
+        tokenVersion: true,
+        isEmailVerified: true,
+      },
     });
   },
 };
 
-const key = (userId: string) => `${env.REDIS_KEY_PREFIX}auth:state:${userId}`;
+const key = (userId: string) => `auth:state:${userId}`;
 
 export async function getAuthState(userId: string): Promise<AuthState | null> {
   const ttl = env.AUTH_STATE_CACHE_TTL_SEC;
   if (ttl > 0) {
     try {
       const cached = await getRedisClient().get(key(userId));
-      if (cached) return JSON.parse(cached) as AuthState;
+      if (cached) {
+        const state = JSON.parse(cached) as Partial<AuthState>;
+        // An entry cached by an older release lacks newer fields: reload it.
+        if (typeof state.isEmailVerified === "boolean") {
+          return state as AuthState;
+        }
+      }
     } catch (err) {
       logger.warn({ err, userId }, "Auth state cache read failed; using DB");
     }

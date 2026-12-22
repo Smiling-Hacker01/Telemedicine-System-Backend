@@ -78,7 +78,7 @@ describe("mapErrorToProblem", () => {
     expect(problem.status).toBe(400);
     expect(problem.errorCode).toBe("REQUEST_VALIDATION_FAILED");
     expect(problem.errors).toEqual([
-      expect.objectContaining({ path: "email", code: "invalid_string" }),
+      expect.objectContaining({ path: "email", code: "invalid_format" }),
     ]);
   });
 
@@ -142,6 +142,19 @@ describe("mapErrorToProblem", () => {
     expect(mapErrorToProblem("a string").detail).toBe("Unknown error");
     expect(mapErrorToProblem(undefined).isServerFault).toBe(true);
   });
+
+  it.each(["P2024", "P2028"])(
+    "reports database overload (%s) as a retryable 503, not a 500",
+    (code) => {
+      expect(mapErrorToProblem(prismaError(code))).toEqual({
+        status: 503,
+        title: "ServiceUnavailableError",
+        errorCode: "SERVICE_UNAVAILABLE",
+        detail: "The service is busy. Please retry shortly.",
+        isServerFault: false,
+      });
+    },
+  );
 });
 
 describe("buildProblemDocument", () => {

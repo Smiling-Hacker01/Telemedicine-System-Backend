@@ -44,6 +44,12 @@ describe("Doctor Availability & Consultation Workflows", () => {
       },
     });
     doctorId = profRes.json().data.doctor.id;
+    // Self-registered doctors start unverified and cannot take bookings
+    // (QA-15); stand in for the admin verification step.
+    await prisma.doctor.update({
+      where: { id: doctorId },
+      data: { isVerified: true },
+    });
 
     // 2. Patient Registration
     const patRes = await app.inject({
@@ -59,6 +65,11 @@ describe("Doctor Availability & Consultation Workflows", () => {
     });
     patientToken = patRes.json().data.tokens.accessToken;
     patientId = patRes.json().data.user.id;
+    // Booking needs a verified email (Phase 9); that flow is tested elsewhere.
+    await prisma.user.update({
+      where: { id: patientId },
+      data: { isEmailVerified: true },
+    });
   });
 
   afterAll(async () => {
@@ -133,7 +144,7 @@ describe("Doctor Availability & Consultation Workflows", () => {
     });
 
     expect(res.statusCode).toBe(201);
-    expect(res.json().data.createdCount).toBeGreaterThan(0);
+    expect(res.json().data.created).toBeGreaterThan(0);
   });
 
   it("Patient & Doctor: Consultation booking, lifecycle progression, and cancellation", async () => {
@@ -174,10 +185,7 @@ describe("Doctor Availability & Consultation Workflows", () => {
       method: "PATCH",
       url: `/api/v1/consultations/${consultationId}/status`,
       headers: { authorization: `Bearer ${doctorToken}` },
-      payload: {
-        status: "COMPLETED",
-        notes: "Patient responded well to advice",
-      },
+      payload: { status: "COMPLETED" },
     });
 
     expect(completeRes.statusCode).toBe(200);

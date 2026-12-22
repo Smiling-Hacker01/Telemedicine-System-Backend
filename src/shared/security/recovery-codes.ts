@@ -1,4 +1,5 @@
 import crypto from "crypto";
+import { randomCrockford } from "../utils/random.js";
 
 /**
  * MFA recovery codes: 10 characters from the Crockford base32 alphabet
@@ -6,7 +7,6 @@ import crypto from "crypto";
  * SHA-256 digest of the normalised code is stored. The SQL data migration
  * `auth_hardening` uses the same normalisation.
  */
-const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 export const RECOVERY_CODE_COUNT = 10;
 
 /** Upper-case, alphanumerics only: `ab12-cd34 ` and `AB12CD34` are equal. */
@@ -22,10 +22,7 @@ export function hashRecoveryCode(input: string): string {
 }
 
 function randomCode(): string {
-  let out = "";
-  for (let i = 0; i < 10; i++) {
-    out += ALPHABET[crypto.randomInt(ALPHABET.length)];
-  }
+  const out = randomCrockford(10);
   return `${out.slice(0, 5)}-${out.slice(5)}`;
 }
 

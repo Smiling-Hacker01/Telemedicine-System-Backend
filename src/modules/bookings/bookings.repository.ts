@@ -1,188 +1,367 @@
+import { randomUUID } from "crypto";
 import {
   Prisma,
   SlotStatus,
   ConsultationStatus,
   ConsultationType,
   PaymentStatus,
-  Consultation,
 } from "@prisma/client";
 import { prisma } from "../../config/database.js";
+import { env } from "../../config/environment.js";
 import {
-  ConflictError,
+  ConcurrencyConflictError,
+  DoctorNotVerifiedError,
+  DoctorUnavailableError,
   NotFoundError,
+  RescheduleNotAllowedError,
+  SlotUnavailableError,
   ValidationError,
 } from "../../shared/errors/app-error.js";
+import {
+  isTransientDatabaseError,
+  isUniqueViolation,
+  TX_LIMITS,
+  withTransactionRetry,
+} from "../../shared/db/transaction-retry.js";
+import { randomCrockford } from "../../shared/utils/random.js";
+import {
+  BookingMovedError,
+  consultationLifecycle,
+  type CancelOutcome,
+} from "../consultations/consultation-lifecycle.service.js";
+import {
+  consultationViewInclude,
+  type ConsultationView,
+} from "../consultations/consultations.dto.js";
+import { canReschedule } from "../consultations/state-machine.js";
+import { sealNote } from "../consultations/notes-crypto.js";
 
 export interface BookingTxParams {
   patientId: string;
   slotId: string;
   consultationType: ConsultationType;
   notes?: string;
-  idempotencyKey?: string;
+}
+
+export type BookedConsultation = ConsultationView;
+
+export interface BookingResult {
+  consultation: BookedConsultation;
+  /** An unpaid booking whose hold had expired and was cancelled to make room. */
+  expired: CancelOutcome | null;
+}
+
+export interface RescheduleParams {
+  consultationId: string;
+  newSlotId: string;
+  now: Date;
+}
+
+export interface RescheduleResult {
+  from: { slotId: string; startTime: Date };
+  to: { slotId: string; startTime: Date };
+  rescheduleCount: number;
+  /** An unpaid booking of the new slot that had lapsed and was cancelled. */
+  expired: CancelOutcome | null;
+}
+
+/** `AMR-YYYYMMDD-XXXXXXXX`, 8 Crockford base32 characters from a CSPRNG (QA-46). */
+export function generateBookingReference(now = new Date()): string {
+  const date = now.toISOString().slice(0, 10).replace(/-/g, "");
+  return `AMR-${date}-${randomCrockford(8)}`;
+}
+
+interface LockedSlot {
+  id: string;
+  doctorId: string;
+  startTime: Date;
+  endTime: Date;
+  status: SlotStatus;
+  heldUntil: Date | null;
+  closeOnRelease: boolean;
 }
 
 export class BookingsRepository {
+  /** Test seam: replace to force reference collisions. */
+  referenceGenerator: (now: Date) => string = generateBookingReference;
+
   /**
-   * Executes an atomic slot reservation using PostgreSQL SELECT ... FOR UPDATE pessimistic row-level locking.
-   * Guarantees zero double-booking under extreme concurrent conditions.
+   * Books a slot. Runs at Read Committed with the slot row locked
+   * (`FOR UPDATE`), so concurrent bookings of one slot queue on that lock and
+   * each sees the previous one's committed result. The partial-unique
+   * `activeSlotId` column is a second guarantee of one active booking per
+   * slot (QA-49). The whole transaction is retried on serialization failures,
+   * deadlocks and booking-reference collisions (QA-26, QA-46).
    */
-  async createBookingAtomic(params: BookingTxParams): Promise<Consultation> {
+  async createBookingAtomic(params: BookingTxParams): Promise<BookingResult> {
     try {
-      return await prisma.$transaction(
-        async (tx) => {
-          // 1. Acquire pessimistic row-level lock on the availability slot
-          const lockedSlots = await tx.$queryRaw<
-            Array<{
-              id: string;
-              doctorId: string;
-              startTime: Date;
-              endTime: Date;
-              status: SlotStatus;
-            }>
-          >`
-            SELECT id, "doctorId", "startTime", "endTime", status 
-            FROM availability_slots 
-            WHERE id = ${params.slotId}::uuid 
-            FOR UPDATE
-          `;
-
-          if (!lockedSlots || lockedSlots.length === 0) {
-            throw new NotFoundError("AvailabilitySlot", params.slotId);
-          }
-
-          const slot = lockedSlots[0]!;
-
-          // 2. Validate availability status
-          if (slot.status !== SlotStatus.AVAILABLE) {
-            throw new ConflictError(
-              `The requested slot is already ${slot.status.toLowerCase()} by another patient. Please select another slot.`,
-            );
-          }
-
-          // 3. Verify slot is in the future
-          if (new Date(slot.startTime) <= new Date()) {
-            throw new ValidationError("Cannot book a slot in the past");
-          }
-
-          // 4. Fetch doctor fee
-          const doctor = await tx.doctor.findUnique({
-            where: { id: slot.doctorId },
-            select: { id: true, consultationFee: true, isVerified: true },
-          });
-
-          if (!doctor) {
-            throw new NotFoundError("Doctor", slot.doctorId);
-          }
-
-          // 5. Update slot to BOOKED
-          await tx.availabilitySlot.update({
-            where: { id: slot.id },
-            data: { status: SlotStatus.BOOKED },
-          });
-
-          // 6. Generate booking reference: AMR-YYYYMMDD-<RANDOM>
-          const dateStr = new Date()
-            .toISOString()
-            .slice(0, 10)
-            .replace(/-/g, "");
-          const randomSuffix = Math.random()
-            .toString(36)
-            .substring(2, 8)
-            .toUpperCase();
-          const bookingReference = `AMR-${dateStr}-${randomSuffix}`;
-
-          // 7. Create Consultation record
-          const consultation = await tx.consultation.create({
-            data: {
-              bookingReference,
-              patientId: params.patientId,
-              doctorId: slot.doctorId,
-              slotId: slot.id,
-              status: ConsultationStatus.PENDING_PAYMENT,
-              consultationType: params.consultationType,
-              scheduledStartTime: slot.startTime,
-              scheduledEndTime: slot.endTime,
-              meetingLink: `https://meet.amrutam.co.in/room/${bookingReference}`,
-              notes: params.notes,
-            },
-            include: {
-              doctor: {
-                include: {
-                  user: { select: { email: true, profile: true } },
-                },
-              },
-              slot: true,
-            },
-          });
-
-          // 8. Create Payment record (Initiated)
-          const paymentKey =
-            params.idempotencyKey || `pay_${consultation.id}_${Date.now()}`;
-          await tx.payment.create({
-            data: {
-              consultationId: consultation.id,
-              amount: doctor.consultationFee,
-              currency: "INR",
-              status: PaymentStatus.INITIATED,
-              idempotencyKey: paymentKey,
-            },
-          });
-
-          return consultation;
-        },
+      return await withTransactionRetry(
+        () =>
+          prisma.$transaction((tx) => this.bookInTx(tx, params), {
+            isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+            ...TX_LIMITS,
+          }),
         {
-          isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
-          timeout: 10000, // 10s max lock timeout
+          attempts: 4,
+          retryIf: (err) => isUniqueViolation(err, "bookingReference"),
+          // Overload stays as is (the error handler answers 503).
+          onExhausted: (err) =>
+            isTransientDatabaseError(err)
+              ? err
+              : new ConcurrencyConflictError(
+                  "The booking could not be completed because of concurrent activity. Please retry.",
+                ),
         },
       );
-    } catch (err: unknown) {
-      // Intercept PostgreSQL 40001 serialization / concurrent update conflicts
-      const errMsg = (err as Error)?.message || "";
-      if (
-        errMsg.includes("40001") ||
-        errMsg.includes("concurrent update") ||
-        errMsg.includes("could not serialize")
-      ) {
-        throw new ConflictError(
-          "The requested slot was reserved by another concurrent transaction. Please select another slot.",
-        );
+    } catch (err) {
+      // Defence in depth: the slot lock already serialises bookings.
+      if (isUniqueViolation(err, "activeSlotId")) {
+        throw new SlotUnavailableError();
       }
       throw err;
     }
   }
 
+  private async bookInTx(
+    tx: Prisma.TransactionClient,
+    params: BookingTxParams,
+  ): Promise<BookingResult> {
+    const now = new Date();
+
+    // 1. Lock the slot. Lock order: slot -> consultation -> payment.
+    const slot = (await this.lockSlots(tx, [params.slotId])).get(params.slotId);
+    if (!slot) throw new NotFoundError("AvailabilitySlot", params.slotId);
+
+    // 2-4. Check that it can be booked, and claim it.
+    const { doctor, expired } = await this.claimSlot(tx, slot, now);
+
+    // 5. Create the booking and its payment in one statement, so the reply
+    // carries the payment too. One payment per consultation, so its id makes a
+    // stable key; the client's Idempotency-Key is scoped to the HTTP request,
+    // not the payment.
+    const bookingReference = this.referenceGenerator(now);
+    const consultationId = randomUUID();
+    const consultation = await tx.consultation.create({
+      data: {
+        id: consultationId,
+        bookingReference,
+        patientId: params.patientId,
+        doctorId: slot.doctorId,
+        slotId: slot.id,
+        activeSlotId: slot.id,
+        paymentDueAt: new Date(
+          now.getTime() + env.PAYMENT_HOLD_MINUTES * 60_000,
+        ),
+        status: ConsultationStatus.PENDING_PAYMENT,
+        consultationType: params.consultationType,
+        scheduledStartTime: slot.startTime,
+        scheduledEndTime: slot.endTime,
+        // The page in the web app that joins the call or chat (Phase 11).
+        meetingLink: `${env.APP_PUBLIC_URL}/consultations/${consultationId}`,
+        // QA-39: encrypted at rest.
+        notes: sealNote(params.notes),
+        payment: {
+          create: {
+            amount: doctor.consultationFee,
+            currency: "INR",
+            status: PaymentStatus.INITIATED,
+            idempotencyKey: `pay_${consultationId}`,
+          },
+        },
+      },
+      include: consultationViewInclude,
+    });
+
+    return { consultation, expired };
+  }
+
+  /** Locks slot rows in id order, so two callers with the same pair can't deadlock. */
+  private async lockSlots(
+    tx: Prisma.TransactionClient,
+    ids: string[],
+  ): Promise<Map<string, LockedSlot>> {
+    const rows = await tx.$queryRaw<LockedSlot[]>`
+      SELECT id, "doctorId", "startTime", "endTime", status::text,
+             "heldUntil", "closeOnRelease"
+      FROM availability_slots
+      WHERE id = ANY(${ids}::uuid[])
+      ORDER BY id
+      FOR UPDATE`;
+    return new Map(rows.map((r) => [r.id, r]));
+  }
+
+  /**
+   * Checks that a locked slot can take a booking now and marks it BOOKED.
+   * Used for new bookings and for moving one (Phase 10).
+   */
+  private async claimSlot(
+    tx: Prisma.TransactionClient,
+    slot: LockedSlot,
+    now: Date,
+  ) {
+    // Only verified (QA-15), active doctors take bookings.
+    const doctor = await tx.doctor.findUnique({
+      where: { id: slot.doctorId },
+      select: {
+        id: true,
+        consultationFee: true,
+        isVerified: true,
+        user: { select: { isActive: true } },
+      },
+    });
+    if (!doctor) throw new NotFoundError("Doctor", slot.doctorId);
+    if (!doctor.user.isActive) throw new DoctorUnavailableError();
+    if (!doctor.isVerified) throw new DoctorNotVerifiedError();
+
+    // Slot state and time.
+    if (slot.status === SlotStatus.CANCELLED) throw new SlotUnavailableError();
+    if (slot.startTime.getTime() <= now.getTime()) {
+      throw new ValidationError("Cannot book a slot in the past");
+    }
+
+    // The active booking (if any) decides availability, not the slot flag.
+    let expired: CancelOutcome | null = null;
+    const active = await tx.consultation.findUnique({
+      where: { activeSlotId: slot.id },
+      select: { id: true },
+    });
+    if (active) {
+      // Booked, but no longer in the doctor's schedule: it closes when the
+      // lapsed booking is expired (by the maintenance job), not re-books.
+      if (slot.closeOnRelease) throw new SlotUnavailableError();
+      // An unpaid booking past its payment hold gives the slot up (QA-20).
+      expired = await consultationLifecycle.expireLocked(tx, active.id, now);
+      if (!expired) throw new SlotUnavailableError();
+    } else if (
+      slot.status === SlotStatus.HELD &&
+      (slot.heldUntil === null || slot.heldUntil.getTime() > now.getTime())
+    ) {
+      throw new SlotUnavailableError();
+    }
+
+    await tx.availabilitySlot.update({
+      where: { id: slot.id },
+      data: { status: SlotStatus.BOOKED, heldUntil: null },
+    });
+    return { doctor, expired };
+  }
+
+  /**
+   * Moves a confirmed booking to another slot of the same doctor (Phase 10,
+   * decision D10) in one transaction: both slots are locked in id order, the
+   * new one is claimed exactly as a new booking claims it, the old one is
+   * given back, and the payment stays with the booking.
+   */
+  async rescheduleAtomic(params: RescheduleParams): Promise<RescheduleResult> {
+    try {
+      return await withTransactionRetry(
+        () =>
+          prisma.$transaction((tx) => this.rescheduleInTx(tx, params), {
+            isolationLevel: Prisma.TransactionIsolationLevel.ReadCommitted,
+            ...TX_LIMITS,
+          }),
+        {
+          attempts: 4,
+          retryIf: (err) => err instanceof BookingMovedError,
+          onExhausted: (err) =>
+            isTransientDatabaseError(err)
+              ? err
+              : new ConcurrencyConflictError(
+                  "The booking changed while it was being rescheduled. Please retry.",
+                ),
+        },
+      );
+    } catch (err) {
+      // Defence in depth, as for a new booking.
+      if (isUniqueViolation(err, "activeSlotId")) {
+        throw new SlotUnavailableError();
+      }
+      throw err;
+    }
+  }
+
+  private async rescheduleInTx(
+    tx: Prisma.TransactionClient,
+    { consultationId, newSlotId, now }: RescheduleParams,
+  ): Promise<RescheduleResult> {
+    const { slotId: oldSlotId } = await tx.consultation.findUniqueOrThrow({
+      where: { id: consultationId },
+      select: { slotId: true },
+    });
+    const slots = await this.lockSlots(tx, [oldSlotId, newSlotId]);
+    const c = await consultationLifecycle.lockConsultation(tx, consultationId);
+    if (!c) throw new NotFoundError("Consultation", consultationId);
+    if (c.slotId !== oldSlotId) throw new BookingMovedError();
+
+    // The state first: a finished booking says so, whatever slot was sent.
+    const check = canReschedule(c, now);
+    if (!check.ok) {
+      throw new RescheduleNotAllowedError(check.code, check.reason);
+    }
+    if (newSlotId === oldSlotId) {
+      throw new RescheduleNotAllowedError(
+        "SAME_SLOT",
+        "The booking is already in this slot",
+      );
+    }
+    const target = slots.get(newSlotId);
+    if (!target) throw new NotFoundError("AvailabilitySlot", newSlotId);
+    if (target.doctorId !== c.doctorId) {
+      throw new RescheduleNotAllowedError(
+        "DIFFERENT_DOCTOR",
+        "A booking can only be moved to another slot of the same doctor",
+      );
+    }
+
+    const { expired } = await this.claimSlot(tx, target, now);
+    const moved = await tx.consultation.update({
+      where: { id: c.id },
+      data: {
+        slotId: target.id,
+        activeSlotId: target.id,
+        scheduledStartTime: target.startTime,
+        scheduledEndTime: target.endTime,
+        rescheduleCount: { increment: 1 },
+      },
+      select: { rescheduleCount: true },
+    });
+    await consultationLifecycle.releaseSlot(tx, c.slot, now);
+
+    return {
+      from: { slotId: oldSlotId, startTime: c.scheduledStartTime },
+      to: { slotId: target.id, startTime: target.startTime },
+      rescheduleCount: moved.rescheduleCount,
+      expired,
+    };
+  }
+
   async findById(id: string) {
     return prisma.consultation.findUnique({
       where: { id },
-      include: {
-        doctor: {
-          include: { user: { select: { email: true, profile: true } } },
-        },
-        patient: {
-          select: { id: true, email: true, profile: true },
-        },
-        slot: true,
-        prescription: true,
-        payment: true,
-      },
+      include: consultationViewInclude,
+    });
+  }
+
+  async findByIdOrThrow(id: string) {
+    return prisma.consultation.findUniqueOrThrow({
+      where: { id },
+      include: consultationViewInclude,
     });
   }
 
   async findByBookingReference(bookingReference: string) {
     return prisma.consultation.findUnique({
       where: { bookingReference },
-      include: {
-        doctor: {
-          include: { user: { select: { email: true, profile: true } } },
-        },
-        patient: {
-          select: { id: true, email: true, profile: true },
-        },
-        slot: true,
-        prescription: true,
-        payment: true,
-      },
+      include: consultationViewInclude,
     });
+  }
+
+  async findDoctorIdByUserId(userId: string): Promise<string | null> {
+    const doctor = await prisma.doctor.findUnique({
+      where: { userId },
+      select: { id: true },
+    });
+    return doctor?.id ?? null;
   }
 
   async findBookingsByPatient(
@@ -191,24 +370,15 @@ export class BookingsRepository {
     take: number,
     status?: ConsultationStatus,
   ) {
-    const where: Prisma.ConsultationWhereInput = {
-      patientId,
-      status,
-    };
+    const where: Prisma.ConsultationWhereInput = { patientId, status };
 
     const [items, total] = await Promise.all([
       prisma.consultation.findMany({
         where,
         skip,
         take,
-        orderBy: { scheduledStartTime: "desc" },
-        include: {
-          doctor: {
-            include: { user: { select: { email: true, profile: true } } },
-          },
-          slot: true,
-          payment: true,
-        },
+        orderBy: [{ scheduledStartTime: "desc" }, { id: "asc" }],
+        include: consultationViewInclude,
       }),
       prisma.consultation.count({ where }),
     ]);
@@ -222,84 +392,20 @@ export class BookingsRepository {
     take: number,
     status?: ConsultationStatus,
   ) {
-    const where: Prisma.ConsultationWhereInput = {
-      doctorId,
-      status,
-    };
+    const where: Prisma.ConsultationWhereInput = { doctorId, status };
 
     const [items, total] = await Promise.all([
       prisma.consultation.findMany({
         where,
         skip,
         take,
-        orderBy: { scheduledStartTime: "asc" },
-        include: {
-          patient: { select: { id: true, email: true, profile: true } },
-          slot: true,
-          payment: true,
-        },
+        orderBy: [{ scheduledStartTime: "asc" }, { id: "asc" }],
+        include: consultationViewInclude,
       }),
       prisma.consultation.count({ where }),
     ]);
 
     return { items, total };
-  }
-
-  async cancelBookingTransaction(
-    consultationId: string,
-    cancelledBy: string,
-    reason: string,
-  ): Promise<Consultation> {
-    return prisma.$transaction(async (tx) => {
-      const consultation = await tx.consultation.findUnique({
-        where: { id: consultationId },
-        include: { slot: true, payment: true },
-      });
-
-      if (!consultation) {
-        throw new NotFoundError("Consultation", consultationId);
-      }
-
-      if (
-        consultation.status === ConsultationStatus.COMPLETED ||
-        consultation.status === ConsultationStatus.CANCELLED
-      ) {
-        throw new ConflictError(
-          `Cannot cancel a consultation that is already ${consultation.status}`,
-        );
-      }
-
-      // Update consultation status
-      const updatedConsultation = await tx.consultation.update({
-        where: { id: consultationId },
-        data: {
-          status: ConsultationStatus.CANCELLED,
-          cancelledBy,
-          cancellationReason: reason,
-        },
-      });
-
-      // Free up the slot so it can be booked again if slot is still in the future
-      if (new Date(consultation.slot.startTime) > new Date()) {
-        await tx.availabilitySlot.update({
-          where: { id: consultation.slotId },
-          data: { status: SlotStatus.AVAILABLE },
-        });
-      }
-
-      // If payment was SUCCESS, trigger refund status
-      if (
-        consultation.payment &&
-        consultation.payment.status === PaymentStatus.SUCCESS
-      ) {
-        await tx.payment.update({
-          where: { id: consultation.payment.id },
-          data: { status: PaymentStatus.REFUNDED },
-        });
-      }
-
-      return updatedConsultation;
-    });
   }
 }
 

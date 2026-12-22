@@ -143,9 +143,17 @@ export function sha256Hex(value: string): string {
   return crypto.createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-export function generateRefreshToken(): { token: string; tokenHash: string } {
+/**
+ * A random 256-bit token (base64url, 43 characters) and its SHA-256 digest.
+ * Only the digest is stored, so a database leak does not leak usable tokens.
+ */
+export function generateOpaqueToken(): { token: string; tokenHash: string } {
   const token = crypto.randomBytes(32).toString("base64url");
   return { token, tokenHash: sha256Hex(token) };
+}
+
+export function generateRefreshToken(): { token: string; tokenHash: string } {
+  return generateOpaqueToken();
 }
 
 export function refreshTokenExpiry(from = new Date()): Date {

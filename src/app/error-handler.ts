@@ -1,10 +1,12 @@
 import type { FastifyError, FastifyReply, FastifyRequest } from "fastify";
 import { Prisma } from "@prisma/client";
+import { isTransientDatabaseError } from "../shared/db/transaction-retry.js";
 import { ZodError } from "zod";
 import { AppError } from "../shared/errors/app-error.js";
 import type { ApiErrorResponse } from "../shared/types/api.types.js";
 import { logger } from "../config/logger.js";
 import { env } from "../config/environment.js";
+import { captureError } from "../infrastructure/observability/sentry.js";
 
 const ERROR_TYPE_BASE = "https://api.amrutam.co.in/errors/";
 
@@ -167,6 +169,19 @@ export function mapErrorToProblem(error: unknown): MappedProblem {
     return validationProblem(fromZodIssues(error.issues));
   }
 
+  // 4a. The database could not serve the request in time (pool or
+  // transaction timeout, after retries): overload, not a bug. Tell the client
+  // to retry rather than reporting an internal error.
+  if (isTransientDatabaseError(error)) {
+    return {
+      status: 503,
+      title: "ServiceUnavailableError",
+      errorCode: "SERVICE_UNAVAILABLE",
+      detail: "The service is busy. Please retry shortly.",
+      isServerFault: false,
+    };
+  }
+
   // 4. Prisma errors that are really bad client input.
   if (error instanceof Prisma.PrismaClientKnownRequestError) {
     const mapping = PRISMA_CLIENT_ERRORS[error.code];
@@ -260,6 +275,12 @@ export function errorHandler(
       { err: error, correlationId, method: request.method, url: request.url },
       "Unhandled server error",
     );
+    captureError(error, {
+      correlationId,
+      method: request.method,
+      route: request.routeOptions.url,
+      userId: request.user?.userId,
+    });
   } else {
     logger.warn(
       {
@@ -272,6 +293,7 @@ export function errorHandler(
     );
   }
 
+  if (problem.status === 503) reply.header("retry-after", "1");
   return reply
     .status(problem.status)
     .send(buildProblemDocument(problem, request));

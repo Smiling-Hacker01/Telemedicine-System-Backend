@@ -20,7 +20,7 @@ export const registerUserSchema = z.object({
   // created by the seed script or an existing admin.
   role: z
     .enum([UserRole.PATIENT, UserRole.DOCTOR], {
-      errorMap: () => ({ message: "role must be PATIENT or DOCTOR" }),
+      error: "role must be PATIENT or DOCTOR",
     })
     .default(UserRole.PATIENT),
   firstName: text(1, 100),
@@ -65,6 +65,25 @@ export const mfaRecoveryLoginSchema = z.object({
   recoveryCode: text(6, 32),
 });
 
+/** A token from an emailed link: 32 random bytes, base64url (43 chars). */
+const actionToken = z
+  .string()
+  .regex(/^[A-Za-z0-9_-]{43}$/, "token is not a valid link token");
+
+export const verifyEmailSchema = z.object({ token: actionToken });
+
+export const forgotPasswordSchema = z.object({ email });
+
+export const resetPasswordSchema = z.object({
+  token: actionToken,
+  newPassword,
+});
+
+export const changePasswordSchema = z.object({
+  currentPassword: existingPassword,
+  newPassword,
+});
+
 export type RegisterUserInput = z.infer<typeof registerUserSchema>;
 export type LoginUserInput = z.infer<typeof loginUserSchema>;
 export type RefreshTokenInput = z.infer<typeof refreshTokenSchema>;
@@ -74,3 +93,7 @@ export type DisableMfaInput = z.infer<typeof disableMfaSchema>;
 export type LogoutInput = z.infer<typeof logoutSchema>;
 export type MfaLoginInput = z.infer<typeof mfaLoginSchema>;
 export type MfaRecoveryLoginInput = z.infer<typeof mfaRecoveryLoginSchema>;
+export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
+export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>;
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;

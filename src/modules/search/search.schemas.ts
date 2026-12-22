@@ -4,6 +4,7 @@ import {
   isoDate,
   pagination,
   text,
+  timeZone,
 } from "../../shared/validation/schemas.js";
 
 const fee = z.coerce.number().min(0).max(MONEY_MAX);
@@ -17,6 +18,8 @@ export const searchDoctorsSchema = z
     minRating: z.coerce.number().min(0).max(5).optional(),
     minExperience: z.coerce.number().int().min(0).max(70).optional(),
     availableDate: isoDate("availableDate").optional(),
+    /** Time zone of `availableDate` (QA-32). */
+    tz: timeZone("tz"),
     ...pagination(50, 20),
     sortBy: z
       .enum(["fee_asc", "fee_desc", "rating_desc", "experience_desc"])

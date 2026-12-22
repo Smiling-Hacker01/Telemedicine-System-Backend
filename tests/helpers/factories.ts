@@ -6,6 +6,7 @@ import {
   Prisma,
   SlotStatus,
   UserRole,
+  VerificationRequestStatus,
   type AvailabilitySlot,
   type Consultation,
   type Doctor,
@@ -13,9 +14,11 @@ import {
   type User,
 } from "@prisma/client";
 import { prisma } from "../../src/config/database.js";
+import { getObjectStorage } from "../../src/infrastructure/storage/object-storage.js";
 import { hashPassword } from "../../src/shared/security/hash.js";
 import { generateMfaSecret } from "../../src/shared/security/totp.js";
 import { generateRecoveryCodes } from "../../src/shared/security/recovery-codes.js";
+import { sealNote } from "../../src/modules/consultations/notes-crypto.js";
 
 /** Password every factory-created user can log in with. */
 export const TEST_PASSWORD = "SecurePass123!";
@@ -64,6 +67,8 @@ export class TestData {
       lastName?: string;
       isActive?: boolean;
       phone?: string;
+      /** Defaults to true: most tests need a fully usable account. */
+      emailVerified?: boolean;
     } = {},
   ): Promise<User> {
     const tag = uniqueTag();
@@ -73,6 +78,7 @@ export class TestData {
         passwordHash: await testPasswordHash(),
         role: opts.role ?? UserRole.PATIENT,
         isActive: opts.isActive ?? true,
+        isEmailVerified: opts.emailVerified ?? true,
         profile: {
           create: {
             firstName: opts.firstName ?? "Test",
@@ -86,7 +92,9 @@ export class TestData {
     return user;
   }
 
-  createPatient(opts: { email?: string; isActive?: boolean } = {}) {
+  createPatient(
+    opts: { email?: string; isActive?: boolean; emailVerified?: boolean } = {},
+  ) {
     return this.createUser({ ...opts, role: UserRole.PATIENT });
   }
 
@@ -100,16 +108,20 @@ export class TestData {
       fee?: number;
       specialties?: string[];
       experienceYears?: number;
+      /** Sets totalReviews too (1 unless given): a rating needs reviews. */
       rating?: number;
+      totalReviews?: number;
       bio?: string;
       firstName?: string;
       lastName?: string;
+      emailVerified?: boolean;
     } = {},
   ): Promise<CreatedDoctor> {
     const user = await this.createUser({
       role: UserRole.DOCTOR,
       firstName: opts.firstName ?? "Doc",
       lastName: opts.lastName,
+      emailVerified: opts.emailVerified,
     });
     const doctor = await prisma.doctor.create({
       data: {
@@ -119,7 +131,12 @@ export class TestData {
         experienceYears: opts.experienceYears ?? 5,
         consultationFee: new Prisma.Decimal(opts.fee ?? 500),
         isVerified: opts.verified ?? true,
-        rating: new Prisma.Decimal(opts.rating ?? 5),
+        ...(opts.rating !== undefined
+          ? {
+              rating: new Prisma.Decimal(opts.rating),
+              totalReviews: opts.totalReviews ?? 1,
+            }
+          : {}),
         bio: opts.bio,
       },
     });
@@ -155,39 +172,81 @@ export class TestData {
     doctor: Doctor;
     slot: AvailabilitySlot;
     status?: ConsultationStatus;
+    consultationType?: ConsultationType;
     paymentStatus?: PaymentStatus;
+    /** Plaintext; stored encrypted, as the booking service stores it. */
     notes?: string;
+    /** Plaintext; stored encrypted, as the notes endpoint stores it. */
+    clinicalNotes?: string;
+    actualEndTime?: Date;
+    /** Defaults to null, i.e. createdAt + PAYMENT_HOLD_MINUTES. */
+    paymentDueAt?: Date;
+    /** The provider's id of the payment. */
+    transactionId?: string;
   }): Promise<{ consultation: Consultation; payment: Payment }> {
+    const status = opts.status ?? ConsultationStatus.PENDING_PAYMENT;
+    const active = status !== ConsultationStatus.CANCELLED;
     await prisma.availabilitySlot.update({
       where: { id: opts.slot.id },
-      data: { status: SlotStatus.BOOKED },
+      data: { status: active ? SlotStatus.BOOKED : opts.slot.status },
     });
     const consultation = await prisma.consultation.create({
       data: {
-        bookingReference: `AMR-TEST-${uniqueTag()}`,
+        bookingReference: `AMR-TEST-${uniqueTag().toUpperCase()}`,
         patientId: opts.patientId,
         doctorId: opts.doctor.id,
         slotId: opts.slot.id,
-        status: opts.status ?? ConsultationStatus.PENDING_PAYMENT,
-        consultationType: ConsultationType.VIDEO,
+        activeSlotId: active ? opts.slot.id : null,
+        paymentDueAt: opts.paymentDueAt,
+        status,
+        consultationType: opts.consultationType ?? ConsultationType.VIDEO,
         scheduledStartTime: opts.slot.startTime,
         scheduledEndTime: opts.slot.endTime,
-        notes: opts.notes,
+        actualEndTime: opts.actualEndTime,
+        notes: sealNote(opts.notes),
+        clinicalNotes: sealNote(opts.clinicalNotes),
       },
     });
+    const paymentStatus = opts.paymentStatus ?? PaymentStatus.INITIATED;
+    const paid =
+      paymentStatus === PaymentStatus.SUCCESS ||
+      paymentStatus === PaymentStatus.REFUND_PENDING ||
+      paymentStatus === PaymentStatus.REFUNDED;
     const payment = await prisma.payment.create({
       data: {
         consultationId: consultation.id,
         amount: opts.doctor.consultationFee,
         currency: "INR",
-        status: opts.paymentStatus ?? PaymentStatus.INITIATED,
+        status: paymentStatus,
+        transactionId: opts.transactionId,
+        paidAt: paid ? new Date() : null,
+        refundedAmount:
+          paymentStatus === PaymentStatus.REFUNDED
+            ? opts.doctor.consultationFee
+            : 0,
         idempotencyKey: `pay_test_${uniqueTag()}`,
       },
     });
     return { consultation, payment };
   }
 
-  /** Deletes everything this file created, children first. Safe to call twice. */
+  /**
+   * A verification request already SUBMITTED (documents optional), for tests
+   * that start at the review step.
+   */
+  async createSubmittedRequest(doctor: Doctor) {
+    return prisma.doctorVerificationRequest.create({
+      data: {
+        doctorId: doctor.id,
+        status: VerificationRequestStatus.SUBMITTED,
+        registrationCouncil: "Test Medical Council",
+        registrationYear: 2015,
+        licenseNumber: doctor.licenseNumber,
+        submittedAt: new Date(),
+      },
+    });
+  }
+
   /**
    * A user with MFA fully enabled, stored exactly as production stores it
    * (encrypted secret, hashed recovery codes). Returns the plaintext secret
@@ -219,9 +278,32 @@ export class TestData {
       const consultationScope: Prisma.ConsultationWhereInput = {
         OR: [{ patientId: { in: userIds } }, { doctorId: { in: doctorIds } }],
       };
+      // Reviews hold their consultation and doctor (Phase 13); notifications
+      // and preferences cascade from User.
+      await prisma.review.deleteMany({
+        where: { consultation: consultationScope },
+      });
       await prisma.prescription.deleteMany({
         where: { consultation: consultationScope },
       });
+      await prisma.paymentWebhookEvent.deleteMany({
+        where: { payment: { consultation: consultationScope } },
+      });
+      const byPayment = { payment: { consultation: consultationScope } };
+      await prisma.doctorLedgerEntry.deleteMany({ where: byPayment });
+      await prisma.payout.deleteMany({
+        where: { doctorId: { in: doctorIds } },
+      });
+      await prisma.refund.deleteMany({ where: byPayment });
+      await prisma.dispute.deleteMany({ where: byPayment });
+      const invoices = await prisma.invoice.findMany({
+        where: { ...byPayment, objectKey: { not: null } },
+        select: { objectKey: true },
+      });
+      await Promise.all(
+        invoices.map((i) => getObjectStorage().delete(i.objectKey!)),
+      );
+      await prisma.invoice.deleteMany({ where: byPayment });
       await prisma.payment.deleteMany({
         where: { consultation: consultationScope },
       });

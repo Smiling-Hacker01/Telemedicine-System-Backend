@@ -1,0 +1,14 @@
+{
+  "identities": [
+    {
+      "name": "amrutam-backend",
+      "credentials": [
+        {
+          "accessKey": "amrutam_s3_dev",
+          "secretKey": "amrutam_s3_dev_secret_change_me"
+        }
+      ],
+      "actions": ["Admin", "Read", "List", "Tagging", "Write"]
+    }
+  ]
+}
