@@ -94,6 +94,55 @@ export function canTransition(
   };
 }
 
+/** Decision D10: until when, and how often, a patient may move a booking. */
+export const RESCHEDULE_MIN_NOTICE_MS = 2 * 60 * 60 * 1000;
+export const MAX_RESCHEDULES = 2;
+
+/**
+ * May this booking be moved to another slot now? Only a confirmed one: an
+ * unpaid booking can simply be cancelled and booked again.
+ */
+export function canReschedule(
+  c: {
+    status: ConsultationStatus;
+    scheduledStartTime: Date;
+    rescheduleCount: number;
+  },
+  now: Date,
+):
+  | { ok: true }
+  | {
+      ok: false;
+      code: "NOT_SCHEDULED" | "TOO_LATE" | "LIMIT_REACHED";
+      reason: string;
+    } {
+  if (c.status !== S.SCHEDULED) {
+    return {
+      ok: false,
+      code: "NOT_SCHEDULED",
+      reason: `Only a confirmed booking can be rescheduled; this one is ${c.status}`,
+    };
+  }
+  if (c.rescheduleCount >= MAX_RESCHEDULES) {
+    return {
+      ok: false,
+      code: "LIMIT_REACHED",
+      reason: `A booking can be rescheduled at most ${MAX_RESCHEDULES} times`,
+    };
+  }
+  if (
+    c.scheduledStartTime.getTime() - now.getTime() <
+    RESCHEDULE_MIN_NOTICE_MS
+  ) {
+    return {
+      ok: false,
+      code: "TOO_LATE",
+      reason: "A booking can be rescheduled until 2 hours before it starts",
+    };
+  }
+  return { ok: true };
+}
+
 /** A booking is active (holds its slot) until it is cancelled. */
 export function holdsSlot(status: ConsultationStatus): boolean {
   return status !== S.CANCELLED;

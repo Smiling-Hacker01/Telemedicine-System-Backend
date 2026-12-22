@@ -84,7 +84,7 @@ describe("environment (QA-48)", () => {
       METRICS_TOKEN: base.JWT_ACCESS_SECRET,
     });
     expect(reused.success).toBe(false);
-    expect(reused.error?.errors[0]?.message).toBe(
+    expect(reused.error?.issues[0]?.message).toBe(
       "METRICS_TOKEN must differ from JWT_ACCESS_SECRET",
     );
   });
@@ -110,7 +110,10 @@ describe("OpenAPI components (QA-44)", () => {
     // Two names for one shape would make the $ref replacement ambiguous.
     const spec = JSON.parse(fs.readFileSync(OPENAPI_PATH, "utf8"));
     const names = Object.keys(apiComponentSchemas);
-    expect(Object.keys(spec.components.schemas)).toEqual(names);
+    // Every component is one we registered (unused `...Input` copies pruned).
+    expect(Object.keys(spec.components.schemas).sort()).toEqual(
+      [...names].sort(),
+    );
     const shapes = names.map((n) => JSON.stringify(spec.components.schemas[n]));
     expect(new Set(shapes).size).toBe(names.length);
   });

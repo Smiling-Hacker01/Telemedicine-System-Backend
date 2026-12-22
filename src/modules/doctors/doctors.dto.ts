@@ -17,7 +17,8 @@ export const publicDoctorSchema = z.object({
   specialties: z.array(z.string()),
   experienceYears: z.number().int(),
   consultationFee: decimalString,
-  rating: decimalString,
+  /** Average of the visible reviews; null until the first one. */
+  rating: decimalString.nullable(),
   totalReviews: z.number().int(),
   bio: z.string().nullable(),
   isVerified: z.boolean(),
@@ -34,9 +35,9 @@ export const adminDoctorSchema = ownDoctorSchema.extend({
   email: z.string(),
 });
 
-export type PublicDoctorDto = z.input<typeof publicDoctorSchema>;
-export type OwnDoctorDto = z.input<typeof ownDoctorSchema>;
-export type AdminDoctorDto = z.input<typeof adminDoctorSchema>;
+export type PublicDoctorDto = z.output<typeof publicDoctorSchema>;
+export type OwnDoctorDto = z.output<typeof ownDoctorSchema>;
+export type AdminDoctorDto = z.output<typeof adminDoctorSchema>;
 
 /** A doctor row with as much of its user as the caller loaded. */
 export type DoctorWithUser = Doctor & {
@@ -54,7 +55,7 @@ export function toPublicDoctor(d: DoctorWithUser): PublicDoctorDto {
     specialties: d.specialties,
     experienceYears: d.experienceYears,
     consultationFee: d.consultationFee.toFixed(2),
-    rating: d.rating.toFixed(2),
+    rating: d.rating?.toFixed(2) ?? null,
     totalReviews: d.totalReviews,
     bio: d.bio,
     isVerified: d.isVerified,

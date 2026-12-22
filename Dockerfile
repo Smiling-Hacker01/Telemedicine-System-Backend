@@ -44,6 +44,8 @@ COPY prisma.config.ts ./
 COPY prisma ./prisma/
 COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
+# Fonts for generated PDFs (Noto Sans + Noto Sans Devanagari, OFL).
+COPY assets ./assets
 
 USER amrutam
 
@@ -52,4 +54,5 @@ EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/healthz || exit 1
 
+# The same image runs the job worker: node dist/worker.js
 CMD ["node", "dist/server.js"]

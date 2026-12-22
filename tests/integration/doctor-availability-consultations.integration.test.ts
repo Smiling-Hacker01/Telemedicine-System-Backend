@@ -65,6 +65,11 @@ describe("Doctor Availability & Consultation Workflows", () => {
     });
     patientToken = patRes.json().data.tokens.accessToken;
     patientId = patRes.json().data.user.id;
+    // Booking needs a verified email (Phase 9); that flow is tested elsewhere.
+    await prisma.user.update({
+      where: { id: patientId },
+      data: { isEmailVerified: true },
+    });
   });
 
   afterAll(async () => {

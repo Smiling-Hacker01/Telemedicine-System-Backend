@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { UserRole } from "@prisma/client";
+import { BloodGroup, Gender, UserRole } from "@prisma/client";
 import {
-  dateTime,
+  calendarDate,
   decimalString,
   noContent,
   success,
@@ -14,6 +14,7 @@ export const sessionUserSchema = z.object({
   firstName: z.string().optional(),
   lastName: z.string().optional(),
   mfaEnabled: z.boolean(),
+  emailVerified: z.boolean(),
 });
 
 export const tokensSchema = z.object({
@@ -49,16 +50,18 @@ export const meSchema = z.object({
     role: z.nativeEnum(UserRole),
     isActive: z.boolean(),
     mfaEnabled: z.boolean(),
+    emailVerified: z.boolean(),
     profile: z
       .object({
         firstName: z.string(),
         lastName: z.string(),
         phone: z.string().nullable(),
-        dateOfBirth: dateTime.nullable(),
-        gender: z.string().nullable(),
-        bloodGroup: z.string().nullable(),
+        dateOfBirth: calendarDate.nullable(),
+        gender: z.nativeEnum(Gender).nullable(),
+        bloodGroup: z.nativeEnum(BloodGroup).nullable(),
         address: z.string().nullable(),
-        emergencyContact: z.string().nullable(),
+        emergencyContactName: z.string().nullable(),
+        emergencyContactPhone: z.string().nullable(),
       })
       .nullable(),
     doctor: z
@@ -68,7 +71,7 @@ export const meSchema = z.object({
         specialties: z.array(z.string()),
         experienceYears: z.number().int(),
         consultationFee: decimalString,
-        rating: decimalString,
+        rating: decimalString.nullable(),
         totalReviews: z.number().int(),
         bio: z.string().nullable(),
         isVerified: z.boolean(),
@@ -97,5 +100,12 @@ export const authResponses = {
   },
   disableMfa: { 200: success(z.object({ mfaEnabled: z.literal(false) })) },
   me: { 200: success(meSchema) },
+  verifyEmail: {
+    200: success(z.object({ emailVerified: z.literal(true) })),
+  },
+  resendVerification: { 202: success(z.object({ sent: z.boolean() })) },
+  accepted: { 202: success(z.object({})) },
+  passwordReset: { 200: success(z.object({})) },
+  changePassword: { 200: success(z.object({ tokens: tokensSchema })) },
   noContent: { 204: noContent },
 };

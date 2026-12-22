@@ -52,6 +52,8 @@ export class AuthRepository {
         email: data.email.toLowerCase(),
         passwordHash: data.passwordHash,
         role: data.role,
+        // The first entry of the reuse history (decision D9).
+        passwordHistory: { create: { passwordHash: data.passwordHash } },
         profile: {
           create: {
             firstName: data.firstName,

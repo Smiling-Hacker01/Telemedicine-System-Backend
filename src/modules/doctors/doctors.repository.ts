@@ -1,11 +1,21 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "../../config/database.js";
 
+/**
+ * Who the public can find and book: verified doctors whose account is active.
+ * (An administrator deactivating a doctor must also take them off the site.)
+ */
+export const PUBLIC_DOCTOR = {
+  isVerified: true,
+  user: { isActive: true },
+} satisfies Prisma.DoctorWhereInput;
+
 /** The user fields any doctor view may need; the DTOs decide what goes out. */
 export const doctorWithUserInclude = {
   user: {
     select: {
       email: true,
+      isActive: true,
       profile: { select: { firstName: true, lastName: true } },
     },
   },
@@ -16,6 +26,7 @@ export type DoctorRecord = Prisma.DoctorGetPayload<{
 }>;
 
 export type DoctorProfileChanges = Partial<{
+  licenseNumber: string;
   specialties: string[];
   experienceYears: number;
   consultationFee: number;
@@ -75,6 +86,7 @@ export class DoctorsRepository {
     return prisma.doctor.update({
       where: { id },
       data: {
+        licenseNumber: data.licenseNumber,
         specialties: data.specialties,
         experienceYears: data.experienceYears,
         consultationFee:
