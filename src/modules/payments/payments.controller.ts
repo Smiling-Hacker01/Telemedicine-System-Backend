@@ -4,7 +4,11 @@ import type {
   InitiatePaymentInput,
   SandboxCompleteInput,
 } from "./payments.schemas.js";
-import { SIGNATURE_HEADER } from "./webhook-signature.js";
+import { SIGNATURE_HEADER } from "../../infrastructure/payments/webhook-signature.js";
+import { invoicesService } from "./invoices.service.js";
+import { toInvoiceDto, toPaymentRecord } from "./payments.dto.js";
+import { requestMeta } from "../../shared/http/request-meta.js";
+import type { PaymentStatus } from "@prisma/client";
 
 function userOf(request: FastifyRequest) {
   return { userId: request.user!.userId, role: request.user!.role };
@@ -49,14 +53,48 @@ export class PaymentsController {
     });
   };
 
+  listMine = async (
+    request: FastifyRequest<{
+      Querystring: { page: number; limit: number; status?: PaymentStatus };
+    }>,
+    reply: FastifyReply,
+  ) => {
+    const { page, limit } = request.query;
+    const { items, total } = await this.service.listPayments({
+      ...request.query,
+      patientId: request.user!.userId,
+    });
+    return reply.status(200).send({
+      success: true,
+      data: items.map(toPaymentRecord),
+      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      correlationId: request.correlationId,
+    });
+  };
+
+  getInvoice = async (
+    request: FastifyRequest<{ Params: { consultationId: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const { invoice, download } = await invoicesService.getForConsultation(
+      request.params.consultationId,
+      userOf(request),
+      requestMeta(request),
+    );
+    return reply
+      .status(200)
+      .header("cache-control", "private, no-store")
+      .send({
+        success: true,
+        data: { invoice: toInvoiceDto(invoice, download) },
+        correlationId: request.correlationId,
+      });
+  };
+
   /** The body is the raw Buffer (see the webhook context in payments.routes). */
   webhook = async (request: FastifyRequest, reply: FastifyReply) => {
     const raw = Buffer.isBuffer(request.body) ? request.body : undefined;
-    const result = await this.service.processWebhook(
-      raw,
-      request.headers[SIGNATURE_HEADER],
-      request.headers["content-type"],
-    );
+    const result = await this.service.processWebhook(raw, request.headers);
     return reply.status(200).send({ received: true, status: result.status });
   };
 

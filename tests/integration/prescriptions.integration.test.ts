@@ -148,10 +148,16 @@ describe("Prescriptions & PHI Security Integration", () => {
     const body = res.json();
     expect(body.success).toBe(true);
     expect(body.data.prescription.diagnosis).toBe(rawDiagnosis);
-    expect(body.data.prescription.digitalSignature).toBeDefined();
+    expect(body.data.prescription).toMatchObject({
+      version: 1,
+      signatureVersion: 2,
+      signatureValid: true,
+    });
+    // The raw signature stays server-side.
+    expect(body.data.prescription).not.toHaveProperty("digitalSignature");
 
     // Verify database row: the diagnosis and medications MUST BE ENCRYPTED in the DB
-    const dbRecord = await prisma.prescription.findUnique({
+    const dbRecord = await prisma.prescription.findFirst({
       where: { consultationId },
     });
 

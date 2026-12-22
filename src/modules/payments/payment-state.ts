@@ -6,8 +6,12 @@ import { ConsultationStatus, PaymentStatus } from "@prisma/client";
  *   INITIATED -> PENDING            (patient starts checkout)
  *   INITIATED | PENDING -> SUCCESS | FAILED   (provider webhook)
  *   FAILED -> PENDING | SUCCESS     (retry)
- *   SUCCESS -> REFUND_PENDING       (booking cancelled after payment)
- *   REFUND_PENDING -> REFUNDED      (provider confirms the refund)
+ *   SUCCESS -> REFUND_PENDING       (all of it is on its way back, or owed)
+ *   REFUND_PENDING -> REFUNDED      (all of it went back)
+ *   REFUND_PENDING -> SUCCESS       (the provider refused a refund)
+ *   SUCCESS -> REFUNDED             (a lost dispute took it)
+ *
+ * Once paid, the status follows from the refunds and disputes: see funds.ts.
  */
 const P = PaymentStatus;
 
@@ -17,8 +21,8 @@ export const PAYMENT_TRANSITIONS: Readonly<
   [P.INITIATED]: [P.PENDING, P.SUCCESS, P.FAILED],
   [P.PENDING]: [P.SUCCESS, P.FAILED],
   [P.FAILED]: [P.PENDING, P.SUCCESS],
-  [P.SUCCESS]: [P.REFUND_PENDING],
-  [P.REFUND_PENDING]: [P.REFUNDED],
+  [P.SUCCESS]: [P.REFUND_PENDING, P.REFUNDED],
+  [P.REFUND_PENDING]: [P.REFUNDED, P.SUCCESS],
   [P.REFUNDED]: [],
 };
 
@@ -29,21 +33,13 @@ export function canPaymentTransition(
   return PAYMENT_TRANSITIONS[from].includes(to);
 }
 
-export const KNOWN_EVENTS = [
-  "payment.succeeded",
-  "payment.failed",
-  "refund.processed",
-] as const;
-export type KnownEvent = (typeof KNOWN_EVENTS)[number];
-
-export function isKnownEvent(event: string): event is KnownEvent {
-  return (KNOWN_EVENTS as readonly string[]).includes(event);
-}
-
 export type WebhookOutcome =
   | "PAYMENT_SUCCESS"
   | "PAYMENT_FAILED"
   | "REFUND_PROCESSED"
+  /** The provider refused a refund; an administrator has to look at it. */
+  | "REFUND_FAILED"
+  | "DISPUTE_UPDATED"
   /** Paid for a booking that was already cancelled or expired (QA-06). */
   | "REFUND_PENDING"
   /** The event, or its effect, was already applied. */
@@ -69,7 +65,7 @@ export interface WebhookEffect {
  * `amountMatches` means amount and currency both equal the payment's.
  */
 export function decideWebhookEffect(facts: {
-  event: KnownEvent;
+  event: "payment.succeeded" | "payment.failed";
   payment: PaymentStatus;
   consultation: ConsultationStatus;
   amountMatches: boolean;
@@ -78,7 +74,9 @@ export function decideWebhookEffect(facts: {
   switch (event) {
     case "payment.succeeded": {
       if (payment === P.SUCCESS) return { outcome: "IDEMPOTENT_IGNORE" };
-      if (!canPaymentTransition(payment, P.SUCCESS)) {
+      // Not canPaymentTransition: REFUND_PENDING goes back to SUCCESS only
+      // when a refund is refused, never because the payment is reported again.
+      if (payment === P.REFUND_PENDING || payment === P.REFUNDED) {
         return { outcome: "OUT_OF_ORDER" };
       }
       if (!amountMatches) {
@@ -108,12 +106,6 @@ export function decideWebhookEffect(facts: {
         return { outcome: "PAYMENT_FAILED", paymentStatus: P.FAILED };
       }
       return { outcome: "OUT_OF_ORDER" };
-    }
-    case "refund.processed": {
-      if (payment === P.REFUNDED) return { outcome: "IDEMPOTENT_IGNORE" };
-      if (payment !== P.REFUND_PENDING) return { outcome: "OUT_OF_ORDER" };
-      if (!amountMatches) return { outcome: "AMOUNT_MISMATCH" };
-      return { outcome: "REFUND_PROCESSED", paymentStatus: P.REFUNDED };
     }
   }
 }
