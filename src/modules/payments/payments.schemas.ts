@@ -1,68 +1,91 @@
 import { z } from "zod";
-import { money, uuid } from "../../shared/validation/schemas.js";
+import { DisputeStatus, PaymentStatus } from "@prisma/client";
+import {
+  isoDateTime,
+  money,
+  pagination,
+  text,
+  uuid,
+} from "../../shared/validation/schemas.js";
 
 export const initiatePaymentSchema = z.object({
   consultationId: uuid("consultationId"),
 });
 
-/** Visible ASCII, as providers use for event and transaction ids. */
-const providerId = (label: string, max: number) =>
-  z
-    .string()
-    .min(1, `${label} is required`)
-    .max(max)
-    .regex(/^[\x21-\x7E]+$/, `${label} must be visible ASCII`);
-
-const currency = z
-  .string()
-  .regex(/^[A-Z]{3}$/, "currency must be an ISO 4217 code such as INR");
-
-/**
- * Every event has these. Unknown event types are acknowledged
- * (`EVENT_UNHANDLED`) rather than rejected, so a provider adding events never
- * causes retries.
- */
-export const webhookEnvelopeSchema = z.object({
-  event: z.string().min(1).max(64),
-  eventId: providerId("eventId", 255),
-  data: z.record(z.string(), z.unknown()),
+export const sandboxCompleteSchema = z.object({
+  outcome: z.enum(["success", "failure", "refund", "refund_failure"]),
+  failureReason: z.string().trim().min(1).max(500).optional(),
 });
 
-const target = {
-  consultationId: uuid("consultationId"),
-  paymentId: uuid("paymentId").optional(),
-};
+export const myPaymentsQuerySchema = z.object({
+  ...pagination(50, 20),
+  status: z.nativeEnum(PaymentStatus).optional(),
+});
 
-export const webhookDataSchemas = {
-  "payment.succeeded": z.object({
-    ...target,
-    transactionId: providerId("transactionId", 100),
-    amount: money(),
-    currency,
-  }),
-  "payment.failed": z.object({
-    ...target,
-    transactionId: providerId("transactionId", 100).optional(),
+export const adminPaymentsQuerySchema = z
+  .object({
+    ...pagination(100, 20),
+    status: z.nativeEnum(PaymentStatus).optional(),
+    patientId: uuid("patientId").optional(),
+    doctorId: uuid("doctorId").optional(),
+    from: isoDateTime("from").optional(),
+    to: isoDateTime("to").optional(),
+  })
+  .refine((q) => !q.from || !q.to || new Date(q.from) <= new Date(q.to), {
+    path: ["to"],
+    message: "from must not be after to",
+  });
+
+export const refundRequestSchema = z
+  .object({
+    /** Leave out to refund everything that is left. */
     amount: money().optional(),
-    currency: currency.optional(),
-    failureReason: z.string().trim().max(500).optional(),
-  }),
-  "refund.processed": z.object({
-    ...target,
-    /** The provider's id for the refund itself. */
-    transactionId: providerId("transactionId", 100),
-    amount: money(),
-    currency,
-  }),
-} as const;
+    reason: text(10, 500),
+  })
+  .strict();
 
-export const sandboxCompleteSchema = z.object({
-  outcome: z.enum(["success", "failure", "refund"]),
-  failureReason: z.string().trim().min(1).max(500).optional(),
+export const recordDisputeSchema = z
+  .object({
+    amount: money(),
+    reason: text(3, 500),
+    respondBy: isoDateTime("respondBy").optional(),
+  })
+  .strict();
+
+export const updateDisputeSchema = z
+  .object({
+    status: z.nativeEnum(DisputeStatus).optional(),
+    note: text(1, 1000).optional(),
+  })
+  .strict()
+  .refine((b) => b.status !== undefined || b.note !== undefined, {
+    message: "Send a status, a note or both",
+  });
+
+export const disputesQuerySchema = z.object({
+  ...pagination(100, 20),
+  status: z.nativeEnum(DisputeStatus).optional(),
+  paymentId: uuid("paymentId").optional(),
+});
+
+export const recordPayoutSchema = z
+  .object({
+    doctorId: uuid("doctorId"),
+    /** What was transferred: must equal what the doctor is owed. */
+    amount: money(),
+    reference: text(4, 100),
+  })
+  .strict();
+
+export const payoutsQuerySchema = z.object({
+  ...pagination(100, 20),
+  doctorId: uuid("doctorId").optional(),
+});
+
+export const earningsQuerySchema = z.object({
+  ...pagination(100, 20),
+  status: z.enum(["PENDING", "SETTLED"]).optional(),
 });
 
 export type InitiatePaymentInput = z.infer<typeof initiatePaymentSchema>;
 export type SandboxCompleteInput = z.infer<typeof sandboxCompleteSchema>;
-export type WebhookData<E extends keyof typeof webhookDataSchemas> = z.infer<
-  (typeof webhookDataSchemas)[E]
->;

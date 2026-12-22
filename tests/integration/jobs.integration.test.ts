@@ -74,6 +74,13 @@ async function harness(
       runBookingMaintenance: async () => ({ expired: 0 }),
       cleanupExpiredUploads: async () => ({ expired: 0 }),
       cleanupStaleTokens: async () => 0,
+      generateSlots: async () => 0,
+      closeVideoRoom: async () => 0,
+      submitRefund: async () => 0,
+      issueInvoice: async () => 0,
+      sweepPayments: async () => 0,
+      dispatchNotification: async () => 0,
+      sweepNotifications: async () => 0,
       ...deps,
     }),
     onDeadLetter: (d) => deadLetters.push(d),
@@ -304,9 +311,15 @@ describe("job queue on Redis", () => {
     const schedulers = await h.queue.queue.getJobSchedulers();
     expect(schedulers.map((s) => s.key).sort()).toEqual([
       "auth.tokens.cleanup",
+      "availability.generate",
       "bookings.maintenance",
       "files.cleanup",
+      "notifications.sweep",
+      "payments.sweep",
     ]);
+    expect(
+      schedulers.find((s) => s.key === "availability.generate")!.every,
+    ).toBe(86_400_000);
     expect(schedulers.find((s) => s.key === "auth.tokens.cleanup")!.every).toBe(
       3_600_000,
     );
@@ -320,7 +333,13 @@ describe("job queue on Redis", () => {
     await scheduleRecurringJobs(h.queue.queue, { bookingMaintenanceSec: 0 });
     expect(
       (await h.queue.queue.getJobSchedulers()).map((s) => s.key).sort(),
-    ).toEqual(["auth.tokens.cleanup", "files.cleanup"]);
+    ).toEqual([
+      "auth.tokens.cleanup",
+      "availability.generate",
+      "files.cleanup",
+      "notifications.sweep",
+      "payments.sweep",
+    ]);
   });
 });
 
@@ -340,6 +359,13 @@ describe("the process-wide queue", () => {
         runBookingMaintenance: async () => 0,
         cleanupExpiredUploads: async () => 0,
         cleanupStaleTokens: async () => 0,
+        generateSlots: async () => 0,
+        closeVideoRoom: async () => 0,
+        submitRefund: async () => 0,
+        issueInvoice: async () => 0,
+        sweepPayments: async () => 0,
+        dispatchNotification: async () => 0,
+        sweepNotifications: async () => 0,
       }),
     );
     expect(setJobQueue(inline)).toBeNull();

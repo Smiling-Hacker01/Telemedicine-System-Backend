@@ -21,6 +21,7 @@ import {
   ForbiddenError,
   NotFoundError,
 } from "../../shared/errors/app-error.js";
+import { invalidateSearchCache } from "../search/search-cache.js";
 import type { RequestMeta } from "../../shared/http/request-meta.js";
 import type {
   AdminResetMfaInput,
@@ -175,6 +176,7 @@ export class AdminUsersService {
       });
     });
     await invalidateAuthState(targetId);
+    await invalidateSearchCache("account deactivated");
     await this.audit(adminId, "ADMIN_USER_DEACTIVATED", targetId, meta, {
       reason: input.reason,
     });
@@ -194,6 +196,7 @@ export class AdminUsersService {
     });
     if (count === 0) throw new ConflictError("This account is already active");
     await invalidateAuthState(targetId);
+    await invalidateSearchCache("account activated");
     await this.audit(adminId, "ADMIN_USER_ACTIVATED", targetId, meta, {
       reason: input.reason,
     });

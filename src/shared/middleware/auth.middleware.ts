@@ -68,6 +68,7 @@ export async function authenticateToken(
     role: state.role,
     mfaVerified: claims.mfaVerified,
     emailVerified: state.isEmailVerified,
+    tokenVersion: state.tokenVersion,
   };
 
   if (

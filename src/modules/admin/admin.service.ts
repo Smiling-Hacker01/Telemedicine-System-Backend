@@ -37,7 +37,7 @@ const adminBookingInclude = {
   patient: consultationViewInclude.patient,
   slot: true,
   payment: true,
-  prescription: consultationViewInclude.prescription,
+  prescriptions: consultationViewInclude.prescriptions,
 } satisfies Prisma.ConsultationInclude;
 
 export class AdminService {
@@ -71,10 +71,10 @@ export class AdminService {
             _count: { _all: true },
           }),
 
-          // 5. Total revenue (sum of successful payments)
+          // 5. Total revenue (successful payments less what went back)
           tx.payment.aggregate({
             where: { status: PaymentStatus.SUCCESS },
-            _sum: { amount: true },
+            _sum: { amount: true, refundedAmount: true },
             _count: { _all: true },
           }),
 
@@ -118,7 +118,11 @@ export class AdminService {
         totalConsultations,
         completionRate,
         // Always a 2-dp string, "0.00" when nothing has been paid (QA-52).
-        totalRevenue: formatRevenue(totalRevenueResult._sum.amount),
+        totalRevenue: formatRevenue(
+          totalRevenueResult._sum.amount?.minus(
+            totalRevenueResult._sum.refundedAmount ?? 0,
+          ) ?? null,
+        ),
         totalSuccessfulTransactions: totalRevenueResult._count._all,
       },
       consultationBreakdown: statusCounts,

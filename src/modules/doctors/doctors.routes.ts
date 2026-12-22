@@ -7,8 +7,14 @@ import {
   authenticateToken,
   requireRoles,
 } from "../../shared/middleware/auth.middleware.js";
-import { idParams } from "../../shared/validation/schemas.js";
-import { success } from "../../shared/http/response-schemas.js";
+import { idParams, pagination, uuid } from "../../shared/validation/schemas.js";
+import { paginated, success } from "../../shared/http/response-schemas.js";
+import { requestMeta } from "../../shared/http/request-meta.js";
+import {
+  consultationSchema,
+  toConsultationDto,
+} from "../consultations/consultations.dto.js";
+import { patientHistoryService } from "../consultations/patient-history.service.js";
 import { ownDoctorSchema, publicDoctorSchema } from "./doctors.dto.js";
 import {
   createDoctorProfileSchema,
@@ -141,5 +147,33 @@ export async function doctorsRoutes(fastify: FastifyInstance) {
       preHandler: doctorOnly,
     },
     verificationController.submit,
+  );
+
+  // This doctor's own consultations with a patient (Phase 11, D11).
+  app.get(
+    "/me/patients/:patientId/history",
+    {
+      schema: {
+        tags,
+        params: z.object({ patientId: uuid("patientId") }),
+        querystring: z.object(pagination(50, 20)),
+        response: { 200: paginated(consultationSchema) },
+      },
+      preHandler: doctorOnly,
+    },
+    async (request, reply) => {
+      const { items, meta } = await patientHistoryService.getForDoctor(
+        { userId: request.user!.userId, role: request.user!.role },
+        request.params.patientId,
+        request.query,
+        requestMeta(request),
+      );
+      return reply.status(200).send({
+        success: true as const,
+        data: items.map((c) => toConsultationDto(c)),
+        meta,
+        correlationId: request.correlationId,
+      });
+    },
   );
 }

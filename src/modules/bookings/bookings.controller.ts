@@ -4,6 +4,7 @@ import type {
   CancelBookingInput,
   CreateBookingInput,
   QueryBookingsInput,
+  RescheduleBookingInput,
 } from "./bookings.schemas.js";
 import { requestMeta } from "../../shared/http/request-meta.js";
 import { toConsultationDto } from "../consultations/consultations.dto.js";
@@ -42,6 +43,45 @@ export class BookingsController {
 
     return reply.status(200).send({
       success: true,
+      data: { consultation: toConsultationDto(consultation) },
+      correlationId: request.correlationId,
+    });
+  };
+
+  getBookingByReference = async (
+    request: FastifyRequest<{ Params: { reference: string } }>,
+    reply: FastifyReply,
+  ) => {
+    const consultation = await this.service.getBookingByReference(
+      request.params.reference,
+      { userId: request.user!.userId, role: request.user!.role },
+      requestMeta(request),
+    );
+
+    return reply.status(200).send({
+      success: true,
+      data: { consultation: toConsultationDto(consultation) },
+      correlationId: request.correlationId,
+    });
+  };
+
+  rescheduleBooking = async (
+    request: FastifyRequest<{
+      Params: { id: string };
+      Body: RescheduleBookingInput;
+    }>,
+    reply: FastifyReply,
+  ) => {
+    const consultation = await this.service.rescheduleBooking(
+      request.params.id,
+      request.user!.userId,
+      request.body,
+      requestMeta(request),
+    );
+
+    return reply.status(200).send({
+      success: true,
+      message: "Consultation rescheduled. Your payment is unchanged.",
       data: { consultation: toConsultationDto(consultation) },
       correlationId: request.correlationId,
     });

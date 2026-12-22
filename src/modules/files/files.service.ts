@@ -261,7 +261,19 @@ export class FilesService {
     id: string,
     meta: RequestMeta,
   ): Promise<{ url: string; expiresAt: Date }> {
-    const file = await this.getFile(actor, id);
+    return this.signDownload(actor, await this.getFile(actor, id), meta);
+  }
+
+  /**
+   * Signs a link to a file the caller may read. Another module that shares
+   * files (consultation attachments) makes that check itself first.
+   */
+  async signDownload(
+    actor: Actor,
+    file: FileUpload,
+    meta: RequestMeta,
+    context: Record<string, string> = {},
+  ): Promise<{ url: string; expiresAt: Date }> {
     if (file.status !== FileStatus.READY) {
       throw new FileStateError(
         `This file is ${file.status.toLowerCase()} and cannot be downloaded`,
@@ -290,6 +302,7 @@ export class FilesService {
       metadata: {
         purpose: file.purpose,
         ownAccess: file.ownerId === actor.userId,
+        ...context,
       },
     });
     return link;

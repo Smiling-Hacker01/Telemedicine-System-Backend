@@ -1,6 +1,8 @@
 /**
- * The background worker process (Phase 8): runs queued jobs (email, SMS)
- * and the recurring ones (booking maintenance, expired-upload cleanup).
+ * The background worker process (Phase 8): runs queued jobs (email, SMS, ending calls,
+ * refunds, invoices)
+ * and the recurring ones (booking maintenance, clean-up, slot generation,
+ * payment sweep).
  * Start one or more next to the API: `node dist/worker.js`.
  */
 import {
@@ -29,8 +31,14 @@ import {
   startJobWorker,
 } from "./infrastructure/jobs/job-worker.js";
 import { runBookingMaintenance } from "./modules/bookings/booking-maintenance.js";
+import { scheduleTemplatesService } from "./modules/availability/templates.service.js";
 import { filesService } from "./modules/files/files.service.js";
+import { videoService } from "./modules/video/video.service.js";
+import { invoicesService } from "./modules/payments/invoices.service.js";
+import { sweepPayments } from "./modules/payments/payments-sweep.js";
+import { refundsService } from "./modules/payments/refunds.service.js";
 import { identityService } from "./modules/auth/identity.service.js";
+import { notificationsService } from "./modules/notifications/notifications.service.js";
 
 async function main() {
   initSentry();
@@ -42,6 +50,13 @@ async function main() {
     runBookingMaintenance: () => runBookingMaintenance(),
     cleanupExpiredUploads: () => filesService.cleanupExpiredUploads(),
     cleanupStaleTokens: () => identityService.cleanupStaleTokens(),
+    generateSlots: () => scheduleTemplatesService.generateAll(),
+    closeVideoRoom: (consultationId) => videoService.closeRoom(consultationId),
+    submitRefund: (refundId) => refundsService.submit(refundId),
+    issueInvoice: (paymentId) => invoicesService.issue(paymentId),
+    sweepPayments: () => sweepPayments(),
+    dispatchNotification: (event) => notificationsService.dispatch(event),
+    sweepNotifications: () => notificationsService.sweep(),
   });
 
   const queue = new BullMqJobQueue();

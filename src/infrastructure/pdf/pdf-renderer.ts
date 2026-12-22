@@ -7,6 +7,7 @@
  */
 import path from "path";
 import PDFDocument from "pdfkit";
+import qrcode from "qrcode-generator";
 
 const FONT_DIR = path.resolve(process.cwd(), "assets/fonts");
 const FONTS = {
@@ -21,6 +22,8 @@ export type PdfBlock =
   | { type: "paragraph"; text: string }
   | { type: "keyValue"; rows: Array<[label: string, value: string]> }
   | { type: "list"; items: string[] }
+  /** A QR code of `data` (ASCII, such as a URL). */
+  | { type: "qr"; data: string }
   | { type: "spacer"; lines?: number };
 
 export interface PdfDocumentSpec {
@@ -84,6 +87,33 @@ function writeMixed(
   if (opts.after) doc.moveDown(opts.after);
 }
 
+const QR_SIZE = 130;
+/** Scanners need an empty border of four modules. */
+const QR_QUIET_MODULES = 4;
+
+/** Drawn as shapes, so it stays sharp at any print size. */
+function drawQr(doc: Doc, data: string): void {
+  const qr = qrcode(0, "M");
+  qr.addData(data, "Byte");
+  qr.make();
+  const count = qr.getModuleCount();
+  const cell = QR_SIZE / (count + 2 * QR_QUIET_MODULES);
+  if (doc.y + QR_SIZE > doc.page.height - doc.page.margins.bottom) {
+    doc.addPage();
+  }
+  const top = doc.y + QR_QUIET_MODULES * cell;
+  const left = doc.page.margins.left + QR_QUIET_MODULES * cell;
+  for (let row = 0; row < count; row++) {
+    for (let col = 0; col < count; col++) {
+      if (!qr.isDark(row, col)) continue;
+      doc.rect(left + col * cell, top + row * cell, cell, cell);
+    }
+  }
+  doc.fill("black");
+  doc.x = doc.page.margins.left;
+  doc.y += QR_SIZE;
+}
+
 /** Renders the document to a PDF buffer. */
 export function renderPdf(spec: PdfDocumentSpec): Promise<Buffer> {
   return new Promise((resolve, reject) => {
@@ -126,6 +156,9 @@ export function renderPdf(spec: PdfDocumentSpec): Promise<Buffer> {
               writeMixed(doc, `• ${item}`, { size: 11 });
             }
             doc.moveDown(0.5);
+            break;
+          case "qr":
+            drawQr(doc, block.data);
             break;
           case "spacer":
             doc.moveDown(block.lines ?? 1);

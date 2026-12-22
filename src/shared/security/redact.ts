@@ -21,6 +21,7 @@ const EXACT_KEYS = new Set(
     "set-cookie",
     "x-idempotency-key",
     "x-amrutam-signature",
+    "x-razorpay-signature",
     "mfaRecoveryCodes",
     "recoveryCode",
     "recoveryCodes",
@@ -34,8 +35,12 @@ const EXACT_KEYS = new Set(
     "diagnosis",
     "medications",
     "advice",
+    "amendmentReason",
     "notes",
     "clinicalNotes",
+    "symptoms",
+    "currentMedicines",
+    "allergies",
   ].map((k) => k.toLowerCase()),
 );
 

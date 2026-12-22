@@ -314,7 +314,7 @@ describe("response schema helpers", () => {
       success: true,
       data: { id: "x", email: "leak@example.com" },
       extra: 1,
-    });
+    } as never);
     expect(out).toEqual({ success: true, data: { id: "x" } });
   });
 });
@@ -325,6 +325,7 @@ describe("doctor DTOs (QA-14)", () => {
     userId: "u1",
     licenseNumber: "LIC",
     specialties: ["Ayurveda"],
+    specialtiesNormalized: ["ayurveda"],
     experienceYears: 4,
     consultationFee: new Prisma.Decimal("750"),
     bio: null,
@@ -427,6 +428,7 @@ describe("toConsultationDto", () => {
     consultationType: "VIDEO" as const,
     scheduledStartTime: new Date(),
     scheduledEndTime: new Date(),
+    rescheduleCount: 0,
     actualStartTime: null,
     actualEndTime: null,
     meetingLink: null,
@@ -449,7 +451,7 @@ describe("toConsultationDto", () => {
 
   it("keeps a loaded-but-missing payment as null and hides notes on request", () => {
     const dto = toConsultationDto(
-      { ...base, payment: null, prescription: { id: "rx" } },
+      { ...base, payment: null, prescriptions: [{ id: "rx" }] },
       { includeNotes: false },
     );
     expect(dto.payment).toBeNull();
