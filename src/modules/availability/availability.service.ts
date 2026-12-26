@@ -34,6 +34,7 @@ import {
   CreateSlotInput,
   BulkCreateSlotsInput,
   MAX_UNSCOPED_RANGE_DAYS,
+  QueryMySlotsInput,
   QuerySlotsInput,
 } from "./availability.schemas.js";
 
@@ -206,6 +207,23 @@ export class AvailabilityService {
    * to MAX_UNSCOPED_RANGE_DAYS.
    */
   async getSlots(q: QuerySlotsInput, now: Date = new Date()) {
+    return this.listSlots(q, true, now);
+  }
+
+  /**
+   * The caller's own slots, verified or not, with the same date handling as
+   * `getSlots`. A doctor without a profile gets DOCTOR_PROFILE_REQUIRED.
+   */
+  async getMySlots(
+    userId: string,
+    q: QueryMySlotsInput,
+    now: Date = new Date(),
+  ) {
+    const doctorId = await this.doctorIdFor(userId);
+    return this.listSlots({ ...q, doctorId }, false, now);
+  }
+
+  private async listSlots(q: QuerySlotsInput, publicOnly: boolean, now: Date) {
     const from = q.startDate
       ? isDateOnly(q.startDate)
         ? zonedDayBounds(q.startDate, q.tz).start
@@ -235,6 +253,7 @@ export class AvailabilityService {
       startDate: from,
       endDate: to,
       status: q.status,
+      publicOnly,
       skip: (q.page - 1) * q.limit,
       take: q.limit,
     });
