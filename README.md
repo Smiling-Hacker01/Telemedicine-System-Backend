@@ -185,7 +185,7 @@ The application will start with the following endpoints:
 | `JOB_CONCURRENCY` / `JOB_MAX_ATTEMPTS` | Jobs one worker runs at once / attempts before a job is dead-lettered (retries back off 5 s, 10 s, 20 s, ...) | `5` / `5` |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASSWORD` | Outgoing mail server (auth only when user and password are both set) | `localhost` / `1025` (`1026` for the compose Mailpit) / `false` |
 | `MAIL_FROM` | Sender of every email | `Divish Telemedicine <no-reply@divish.local>` |
-| `APP_PUBLIC_URL` | Web app that links in emails open; must be https in production | `http://localhost:3000` |
+| `APP_PUBLIC_URL` | Web app that links in emails open; must be https in production | `http://localhost:3001` |
 | `EMAIL_VERIFICATION_TTL_HOURS` / `PASSWORD_RESET_TTL_MIN` | Lifetime of the emailed links | `24` / `30` |
 | `SMS_PROVIDER` / `SMS_RATE_LIMIT_PER_HOUR` | SMS adapter (`dev` writes to the Redis list `sms:outbox`) / messages per number per hour | `dev` / `5` |
 | `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` | S3 API endpoint (omit for AWS) / endpoint clients reach, used to sign upload and download URLs when it differs (e.g. inside Docker) | `http://localhost:9002` / none |
