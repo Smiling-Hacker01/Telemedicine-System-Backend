@@ -10,7 +10,8 @@ export const dashboardSchema = z.object({
     totalDoctors: z.number().int(),
     verifiedDoctors: z.number().int(),
     totalConsultations: z.number().int(),
-    completionRate: z.string(),
+    /** Completed consultations as a percentage of all, "50.00" (no % sign, like feePercent). */
+    completionRate: decimalString,
     totalRevenue: decimalString,
     totalSuccessfulTransactions: z.number().int(),
   }),

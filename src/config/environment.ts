@@ -204,7 +204,7 @@ const environmentSchema = z.object({
     .url()
     .refine((u) => /^https?:\/\//i.test(u), "must be an http(s) URL")
     .transform((u) => u.replace(/\/+$/, ""))
-    .default("http://localhost:3000"),
+    .default("http://localhost:3001"),
   // Where this API is reachable from outside: the QR code on a prescription
   // points at its verification endpoint.
   API_PUBLIC_URL: z

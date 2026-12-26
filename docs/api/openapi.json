@@ -2099,7 +2099,8 @@
                 "maximum": 9007199254740991
               },
               "completionRate": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^-?\\d+\\.\\d{2}$"
               },
               "totalRevenue": {
                 "type": "string",

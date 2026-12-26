@@ -14,6 +14,7 @@ import { auditService } from "../../shared/security/audit.service.js";
 import { invalidateSearchCache } from "../search/search-cache.js";
 import {
   ConflictError,
+  DoctorProfileRequiredError,
   NotFoundError,
   VerificationRequestStateError,
 } from "../../shared/errors/app-error.js";
@@ -101,7 +102,7 @@ export class DoctorsService {
   async getProfileByUserId(userId: string): Promise<DoctorRecord> {
     const doctor = await this.repo.findByUserId(userId);
     if (!doctor) {
-      throw new NotFoundError("Doctor profile");
+      throw new DoctorProfileRequiredError();
     }
     return doctor;
   }
@@ -134,7 +135,7 @@ export class DoctorsService {
   ): Promise<DoctorRecord> {
     const doctor = await this.repo.findByUserId(userId);
     if (!doctor) {
-      throw new NotFoundError("Doctor profile");
+      throw new DoctorProfileRequiredError();
     }
 
     const changedFields = changedProfileFields(doctor, input);
