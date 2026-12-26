@@ -1,3 +1,4 @@
+import { doctorDisplayName } from "../../shared/utils/names.js";
 import { z } from "zod";
 import {
   ConsultationStatus,
@@ -10,7 +11,6 @@ import {
   type Refund,
 } from "@prisma/client";
 import { dateTime, decimalString } from "../../shared/http/response-schemas.js";
-import { fullName } from "./invoices.service.js";
 import type { LedgerEntryView } from "./ledger.service.js";
 import { publicPayment, type PaymentRecord } from "./payments.service.js";
 import { fundsOf } from "./funds.js";
@@ -153,7 +153,7 @@ export function toPaymentRecord(
     patientId: c.patientId,
     doctor: {
       id: c.doctor.id,
-      name: fullName(c.doctor.user.profile, "Doctor"),
+      name: doctorDisplayName(c.doctor.user.profile) ?? "Doctor",
     },
     invoiceNumber: p.invoice?.number ?? null,
     refunds: p.refunds.map(toAdminRefund),
