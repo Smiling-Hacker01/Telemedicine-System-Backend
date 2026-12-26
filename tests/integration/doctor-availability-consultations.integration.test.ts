@@ -3,6 +3,7 @@ import { FastifyInstance } from "fastify";
 import { UserRole, SlotStatus } from "@prisma/client";
 import { createApp } from "../../src/app/create-app.js";
 import { prisma } from "../../src/config/database.js";
+import { bringVisitForward } from "../helpers/visit-time.js";
 
 describe("Doctor Availability & Consultation Workflows", () => {
   let app: FastifyInstance;
@@ -169,6 +170,7 @@ describe("Doctor Availability & Consultation Workflows", () => {
       where: { id: consultationId },
       data: { status: "SCHEDULED" },
     });
+    await bringVisitForward(consultationId);
 
     const startRes = await app.inject({
       method: "PATCH",
