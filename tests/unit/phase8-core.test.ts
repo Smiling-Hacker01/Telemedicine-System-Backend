@@ -244,12 +244,12 @@ describe("email templates", () => {
     "doctor-verification-rejected": {
       firstName: "Asha",
       reason: "The licence scan is unreadable",
-      requestUrl: "https://app.example/doctor/verification",
+      requestUrl: "https://app.example/doctor/profile",
     },
     "doctor-verification-revoked": {
       firstName: "Asha",
       reason: "Registration lapsed",
-      requestUrl: "https://app.example/doctor/verification",
+      requestUrl: "https://app.example/doctor/profile",
     },
   } as const;
 
