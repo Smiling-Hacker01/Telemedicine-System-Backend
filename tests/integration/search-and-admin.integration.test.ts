@@ -136,6 +136,8 @@ describe("Doctor Search & Admin Analytics Integration", () => {
     expect(body.success).toBe(true);
     expect(body.data.overview.totalDoctors).toBeGreaterThan(0);
     expect(body.data.overview.verifiedDoctors).toBeGreaterThan(0);
+    // A plain percentage with two decimals, like every other rate in the API.
+    expect(body.data.overview.completionRate).toMatch(/^\d+\.\d{2}$/);
     expect(body.data.consultationBreakdown).toBeDefined();
   });
 

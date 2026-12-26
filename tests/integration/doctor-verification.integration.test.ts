@@ -140,6 +140,19 @@ describe("Doctor verification (Phase 9)", () => {
       ).toBe(1);
     });
 
+    it("answers DOCTOR_PROFILE_REQUIRED on the own-profile routes too", async () => {
+      const noProfile = await data.createUser({ role: "DOCTOR" });
+      for (const res of [
+        await call("GET", "/doctors/me/profile", noProfile),
+        await call("PATCH", "/doctors/me/profile", noProfile, {
+          bio: "x".repeat(20),
+        }),
+      ]) {
+        expect(res.statusCode).toBe(404);
+        expect(res.json().errorCode).toBe("DOCTOR_PROFILE_REQUIRED");
+      }
+    });
+
     it("needs a profile, a verified email and an unverified badge", async () => {
       const noProfile = await data.createUser({ role: "DOCTOR" });
       const res = await call("POST", MINE, noProfile);

@@ -90,7 +90,7 @@ describe("Prescriptions & PHI Security Integration", () => {
 
     const consultation = await prisma.consultation.create({
       data: {
-        bookingReference: `AMR-RX-${Date.now()}`,
+        bookingReference: `DVT-RX-${Date.now()}`,
         patientId,
         doctorId,
         slotId: slot.id,

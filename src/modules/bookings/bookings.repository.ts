@@ -34,6 +34,7 @@ import {
   type ConsultationView,
 } from "../consultations/consultations.dto.js";
 import { canReschedule } from "../consultations/state-machine.js";
+import { BOOKING_REFERENCE_PREFIX } from "./bookings.schemas.js";
 import { sealNote } from "../consultations/notes-crypto.js";
 
 export interface BookingTxParams {
@@ -65,10 +66,10 @@ export interface RescheduleResult {
   expired: CancelOutcome | null;
 }
 
-/** `AMR-YYYYMMDD-XXXXXXXX`, 8 Crockford base32 characters from a CSPRNG (QA-46). */
+/** `DVT-YYYYMMDD-XXXXXXXX`, 8 Crockford base32 characters from a CSPRNG (QA-46). */
 export function generateBookingReference(now = new Date()): string {
   const date = now.toISOString().slice(0, 10).replace(/-/g, "");
-  return `AMR-${date}-${randomCrockford(8)}`;
+  return `${BOOKING_REFERENCE_PREFIX}-${date}-${randomCrockford(8)}`;
 }
 
 interface LockedSlot {

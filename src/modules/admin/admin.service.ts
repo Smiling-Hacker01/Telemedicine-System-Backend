@@ -107,8 +107,8 @@ export class AdminService {
     const completed = statusCounts[ConsultationStatus.COMPLETED] || 0;
     const completionRate =
       totalConsultations > 0
-        ? ((completed / totalConsultations) * 100).toFixed(2) + "%"
-        : "0.00%";
+        ? ((completed / totalConsultations) * 100).toFixed(2)
+        : "0.00";
 
     return {
       overview: {

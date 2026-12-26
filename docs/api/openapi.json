@@ -2099,7 +2099,8 @@
                 "maximum": 9007199254740991
               },
               "completionRate": {
-                "type": "string"
+                "type": "string",
+                "pattern": "^-?\\d+\\.\\d{2}$"
               },
               "totalRevenue": {
                 "type": "string",
@@ -8274,7 +8275,7 @@
           {
             "schema": {
               "type": "string",
-              "pattern": "^AMR-[A-Z0-9]{4,8}-[A-Z0-9]{6,12}$"
+              "pattern": "^DVT-[A-Z0-9]{4,8}-[A-Z0-9]{6,12}$"
             },
             "in": "path",
             "name": "reference",

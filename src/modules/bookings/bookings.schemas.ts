@@ -22,6 +22,9 @@ export const rescheduleBookingSchema = z.object({
   newSlotId: uuid("newSlotId"),
 });
 
+/** Every booking reference starts with this, for Divish Telemedicine. */
+export const BOOKING_REFERENCE_PREFIX = "DVT";
+
 /** `:reference` path parameter; letters may be typed in lower case. */
 export const bookingReferenceParams = z.object({
   reference: z
@@ -29,8 +32,8 @@ export const bookingReferenceParams = z.object({
     .trim()
     .toUpperCase()
     .regex(
-      /^AMR-[A-Z0-9]{4,8}-[A-Z0-9]{6,12}$/,
-      "reference must look like AMR-20260101-XXXXXXXX",
+      new RegExp(`^${BOOKING_REFERENCE_PREFIX}-[A-Z0-9]{4,8}-[A-Z0-9]{6,12}$`),
+      `reference must look like ${BOOKING_REFERENCE_PREFIX}-20260101-XXXXXXXX`,
     ),
 });
 
