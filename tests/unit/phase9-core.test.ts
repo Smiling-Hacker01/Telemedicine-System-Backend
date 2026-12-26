@@ -154,7 +154,7 @@ describe("email notifications", () => {
 
   it("links encode the token, and a reviewer's reason is escaped", () => {
     expect(actionLink("/reset", "a+b/c")).toBe(
-      "http://localhost:3000/reset?token=a%2Bb%2Fc",
+      "http://localhost:3001/reset?token=a%2Bb%2Fc",
     );
     const { html } = renderEmail("doctor-verification-rejected", {
       firstName: "Asha",

@@ -429,7 +429,7 @@ if [[ "${SMOKE_PHASE:-0}" -ge 10 ]]; then
   call GET /api/v1/specialties
   [[ "$(echo "$BODY" | json ".data.specialties.some(s=>s.slug==='ayurveda')")" == "true" ]] && pass "the specialties catalogue is public" || fail "specialties: $CODE ${BODY:0:160}"
   check "templates need JWT" 401 GET /api/v1/availability/templates
-  check "booking by reference needs JWT" 401 GET /api/v1/bookings/by-reference/AMR-20260101-ABCDEFGH
+  check "booking by reference needs JWT" 401 GET /api/v1/bookings/by-reference/DVT-20260101-ABCDEFGH
   call GET "/api/v1/search/doctors?limit=1"
   [[ "$(echo "$BODY" | json ".data[0].nextAvailableSlot===undefined")" == "false" ]] && pass "search cards carry nextAvailableSlot" || fail "search card: ${BODY:0:200}"
 

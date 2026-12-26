@@ -390,7 +390,7 @@ describe("prescriptions on paper", () => {
       },
       doctorName: "Dr. Asha Rao",
       licenseNumber: "L-1",
-      bookingReference: "AMR-1",
+      bookingReference: "DVT-1",
       patient: over.many
         ? null
         : {
@@ -410,7 +410,7 @@ describe("prescriptions on paper", () => {
     for (const s of [
       "Dr. Asha Rao",
       "L-1",
-      "AMR-1",
+      "DVT-1",
       "Ravi Kumar",
       "35 years",
       "Male",
