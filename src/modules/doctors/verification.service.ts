@@ -505,7 +505,7 @@ export class VerificationService {
       vars: {
         firstName: request.doctor.user.profile?.firstName || "Doctor",
         reason: input.reason,
-        requestUrl: appLink("/doctor/verification"),
+        requestUrl: appLink("/doctor/profile"),
       },
       jobId: `verification-rejected.${id}`,
     });
@@ -561,7 +561,7 @@ export class VerificationService {
       vars: {
         firstName: doctor.user.profile?.firstName || "Doctor",
         reason: input.reason,
-        requestUrl: appLink("/doctor/verification"),
+        requestUrl: appLink("/doctor/profile"),
       },
       jobId: `verification-revoked.${doctorId}.${revokedAt}`,
     });

@@ -192,7 +192,7 @@ export class TestData {
     });
     const consultation = await prisma.consultation.create({
       data: {
-        bookingReference: `AMR-TEST-${uniqueTag().toUpperCase()}`,
+        bookingReference: `DVT-TEST-${uniqueTag().toUpperCase()}`,
         patientId: opts.patientId,
         doctorId: opts.doctor.id,
         slotId: opts.slot.id,

@@ -196,14 +196,14 @@ describe("email templates", () => {
     "booking-confirmed": {
       firstName: "Asha",
       doctorName: "Dr. Vaidya",
-      bookingReference: "AMR-123",
+      bookingReference: "DVT-123",
       startsAt,
       timeZone: "Asia/Kolkata",
       manageUrl: "https://app.example/bookings/1",
     },
     "booking-cancelled": {
       firstName: "Asha",
-      bookingReference: "AMR-123",
+      bookingReference: "DVT-123",
       startsAt,
       timeZone: "Asia/Kolkata",
       refundPending: true,
@@ -211,14 +211,14 @@ describe("email templates", () => {
     "booking-rescheduled": {
       firstName: "Asha",
       doctorName: "Dr. Vaidya",
-      bookingReference: "AMR-123",
+      bookingReference: "DVT-123",
       startsAt,
       timeZone: "Asia/Kolkata",
       manageUrl: "https://app.example/bookings/1",
     },
     "payment-receipt": {
       firstName: "Asha",
-      bookingReference: "AMR-123",
+      bookingReference: "DVT-123",
       amount: "750.00",
       currency: "INR",
       paidAt: startsAt,
@@ -244,12 +244,12 @@ describe("email templates", () => {
     "doctor-verification-rejected": {
       firstName: "Asha",
       reason: "The licence scan is unreadable",
-      requestUrl: "https://app.example/doctor/verification",
+      requestUrl: "https://app.example/doctor/profile",
     },
     "doctor-verification-revoked": {
       firstName: "Asha",
       reason: "Registration lapsed",
-      requestUrl: "https://app.example/doctor/verification",
+      requestUrl: "https://app.example/doctor/profile",
     },
   } as const;
 

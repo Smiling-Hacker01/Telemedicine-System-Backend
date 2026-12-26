@@ -19,7 +19,7 @@ import { zonedTimeToUtc } from "../src/shared/utils/timezone.js";
  * doctor + slot times, booking reference), so running the seed again changes
  * nothing (QA-47b). Times are local to DEFAULT_TIMEZONE.
  */
-const DEMO_BOOKING_REFERENCE = "AMR-20261019-DEMO01";
+const DEMO_BOOKING_REFERENCE = "DVT-20261019-DEMO01";
 
 /** The calendar date (YYYY-MM-DD) in `tz`, `dayOffset` days from today. */
 function localDate(dayOffset: number, tz: string): string {

@@ -76,7 +76,7 @@ describe("Identity (Phase 9)", () => {
         firstName: "Nila",
         expiresInHours: 24,
         verifyUrl: expect.stringMatching(
-          /^http:\/\/localhost:3000\/verify-email\?token=[A-Za-z0-9_-]{43}$/,
+          /^http:\/\/localhost:3001\/verify-email\?token=[A-Za-z0-9_-]{43}$/,
         ),
       });
       const token = lastEmailedToken(reg.email, "email-verification");

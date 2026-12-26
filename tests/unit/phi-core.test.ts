@@ -418,7 +418,7 @@ describe("environment: distinct secrets", () => {
 describe("toConsultationDto", () => {
   const base = {
     id: "c1",
-    bookingReference: "AMR-1",
+    bookingReference: "DVT-1",
     patientId: "p1",
     doctorId: "d1",
     slotId: "s1",
