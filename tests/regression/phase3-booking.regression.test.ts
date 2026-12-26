@@ -260,7 +260,7 @@ describe("Phase 3 — booking, slot & consultation integrity", () => {
     const slot = await data.createSlot({ doctorId: doctor.id });
     const res = await book(await data.createPatient(), slot.id);
     expect(res.json().data.consultation.bookingReference).toMatch(
-      /^AMR-\d{8}-[0-9A-HJKMNP-TV-Z]{8}$/,
+      /^DVT-\d{8}-[0-9A-HJKMNP-TV-Z]{8}$/,
     );
   });
 

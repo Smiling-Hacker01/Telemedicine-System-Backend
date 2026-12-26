@@ -509,7 +509,7 @@ describe("the new emails", () => {
   it("a receipt takes fixed-point amounts and a currency code only", () => {
     const vars = {
       firstName: "Asha",
-      bookingReference: "AMR-1",
+      bookingReference: "DVT-1",
       amount: "750.00",
       currency: "INR",
       paidAt: startsAt,
@@ -532,7 +532,7 @@ describe("the new emails", () => {
     const out = renderEmail("booking-rescheduled", {
       firstName: "<b>Asha</b>",
       doctorName: "Dr. <script>",
-      bookingReference: "AMR-1",
+      bookingReference: "DVT-1",
       startsAt,
       timeZone: "Asia/Kolkata",
       manageUrl: "https://app.example/bookings/1",

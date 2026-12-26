@@ -307,14 +307,17 @@ describe("booking reference parameter", () => {
     ).toEqual({ reference });
   });
 
-  it.each(["", "AMR", "AMR-20260101-", "XXX-20260101-ABCDEFGH", "AMR-1' OR 1"])(
-    "rejects %j",
-    (reference) => {
-      expect(bookingReferenceParams.safeParse({ reference }).success).toBe(
-        false,
-      );
-    },
-  );
+  it.each([
+    "",
+    "DVT",
+    "DVT-20260101-",
+    "XXX-20260101-ABCDEFGH",
+    // The prefix used before the rename to Divish Telemedicine.
+    "AMR-20260101-ABCDEFGH",
+    "DVT-1' OR 1",
+  ])("rejects %j", (reference) => {
+    expect(bookingReferenceParams.safeParse({ reference }).success).toBe(false);
+  });
 });
 
 describe("searchTtlSec", () => {

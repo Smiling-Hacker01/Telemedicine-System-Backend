@@ -409,7 +409,7 @@ describe("Phase 10 — rescheduling and finding (integration)", () => {
     expect((await get(patient, lower)).statusCode).toBe(200);
     expect((await get()).statusCode).toBe(401);
     expect((await get(stranger)).statusCode).toBe(403);
-    expect((await get(patient, "AMR-20260101-ZZZZZZZZ")).statusCode).toBe(404);
+    expect((await get(patient, "DVT-20260101-ZZZZZZZZ")).statusCode).toBe(404);
     expect((await get(patient, "nonsense")).statusCode).toBe(400);
     expect(
       await prisma.auditLog.count({

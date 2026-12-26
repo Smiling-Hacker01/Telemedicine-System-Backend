@@ -166,9 +166,9 @@ describe("withTransactionRetry", () => {
 });
 
 describe("booking references (QA-46)", () => {
-  it("are AMR-<UTC date>-<8 Crockford chars>", () => {
+  it("are DVT-<UTC date>-<8 Crockford chars>", () => {
     const ref = generateBookingReference(new Date("2026-12-20T23:59:59Z"));
-    expect(ref).toMatch(/^AMR-20261220-[0-9A-HJKMNP-TV-Z]{8}$/);
+    expect(ref).toMatch(/^DVT-20261220-[0-9A-HJKMNP-TV-Z]{8}$/);
   });
 
   it("use the whole alphabet and no ambiguous letters", () => {
