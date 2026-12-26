@@ -213,7 +213,7 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 2. `profiles`: Demographics, contact information, blood group.
 3. `doctors`: Medical licenses, verified status, specialties array, consultation fees, rating (the average of visible reviews, `NULL` until the first) and review count.
 4. `availability_slots`: Slot start and end timestamps, status (`AVAILABLE`, `HELD`, `BOOKED`, `CANCELLED`).
-5. `consultations`: Booking reference (`AMR-YYYYMMDD-XXXXXXXX`), status lifecycle, payment deadline (`paymentDueAt`), video meeting room URL, encrypted patient `notes` and doctor `clinicalNotes`. A slot keeps its full booking history; the unique `activeSlotId` allows at most one active booking per slot.
+5. `consultations`: Booking reference (`DVT-YYYYMMDD-XXXXXXXX`), status lifecycle, payment deadline (`paymentDueAt`), video meeting room URL, encrypted patient `notes` and doctor `clinicalNotes`. A slot keeps its full booking history; the unique `activeSlotId` allows at most one active booking per slot.
 6. `prescriptions`: Encrypted diagnosis, medications and advice; HMAC signature with its `signatureVersion` (v2); one row per version (`supersedesId`), with the doctor's name and licence number at the time.
 7. `payments`: Transaction IDs, amounts, settlement status (`INITIATED`, `PENDING`, `SUCCESS`, `FAILED`, `REFUND_PENDING`, `REFUNDED`).
 8. `audit_logs`: Regulatory audit trail capturing actor, action, resource, outcome, and correlation ID.
