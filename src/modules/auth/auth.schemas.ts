@@ -17,7 +17,8 @@ export const registerUserSchema = z.object({
   email,
   password: newPassword,
   // Public sign-up is for patients and doctors only (QA-02). Admins are
-  // created by the seed script or an existing admin.
+  // created on the server (`node dist/cli/create-admin.js`), or by the
+  // seed script in development.
   role: z
     .enum([UserRole.PATIENT, UserRole.DOCTOR], {
       error: "role must be PATIENT or DOCTOR",
