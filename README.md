@@ -193,7 +193,7 @@ The application will start with the following endpoints:
 | `S3_ENDPOINT` / `S3_PUBLIC_ENDPOINT` | S3 API endpoint (omit for AWS) / endpoint clients reach, used to sign upload and download URLs when it differs (e.g. inside Docker) | `http://localhost:9002` / none |
 | `S3_REGION` / `S3_BUCKET` / `S3_FORCE_PATH_STYLE` | Bucket location and addressing (path style for SeaweedFS/MinIO) | `ap-south-1` / `divish-files` / `false` |
 | `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` | Storage credentials (required) | none |
-| `FILE_UPLOAD_URL_TTL_SEC` / `FILE_DOWNLOAD_URL_TTL_SEC` | Lifetime of a presigned upload form / download link | `300` / `300` |
+| `FILE_UPLOAD_URL_TTL_SEC` / `FILE_DOWNLOAD_URL_TTL_SEC` | Lifetime of a presigned upload URL / download link | `300` / `300` |
 | `FILE_PENDING_TTL_MIN` | How long an upload may stay unfinished before cleanup deletes it | `60` |
 | `LIVEKIT_URL` / `LIVEKIT_PUBLIC_URL` | LiveKit server as the API reaches it (http) / as browsers reach it (ws; must be wss in production) (required) | none |
 | `LIVEKIT_API_KEY` / `LIVEKIT_API_SECRET` | Sign room tokens and check LiveKit's webhooks (required; secret ≥ 32 characters) | none |
@@ -369,5 +369,6 @@ All assignment deliverables are fully implemented and documented:
 6. [OpenAPI 3.0 JSON Specification](docs/api/openapi.json) (generated from the route schemas; shared DTOs are named components)
 7. [Parking Lot: features deliberately not built yet](docs/parking-lot.md)
 8. [Production Deployment Guide](docs/deployment.md) (`docker-compose.prod.yml`, Caddy, LiveKit, Brevo, Razorpay, first admin, backups)
+9. [Deploying on Render's Free Plan](docs/deployment-render.md) (`render.yaml`, Neon, R2, one service for the API, worker and migrations)
 8. [High-Load Benchmark Script](scripts/load-benchmark.ts)
 9. [Database Seed Script](prisma/seed.ts)

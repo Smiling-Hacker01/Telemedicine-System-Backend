@@ -291,18 +291,13 @@ if [[ "${SMOKE_PHASE:-0}" -ge 8 ]]; then
     call POST /api/v1/auth/register "" "{\"email\":\"smoke.files.$1.$(date +%s).$RANDOM@example.com\",\"password\":\"SmokePass1!\",\"firstName\":\"Smoke\",\"lastName\":\"Files\"}"
     echo "$BODY" | json ".data.tokens.accessToken"
   }
-  # send_form FILE TYPE: posts the presigned form from $BODY to object storage
-  send_form() {
+  # send_upload FILE TYPE: PUTs FILE to the presigned URL from $BODY
+  send_upload() {
     local file="$1" type="$2" url
     url=$(echo "$BODY" | json ".data.upload.url")
-    local args=(-s -o /dev/null -w "%{http_code}" -X POST "$url")
-    while IFS= read -r line; do
-      args+=(--form-string "$line")
-    done < <(echo "$BODY" | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{for(const [k,v] of Object.entries(JSON.parse(s).data.upload.fields))console.log(k+"="+v)})')
-    # Git Bash on Windows does not translate a path inside "file=@...".
+    # Git Bash on Windows does not translate a path given to --data-binary.
     command -v cygpath >/dev/null 2>&1 && file=$(cygpath -m "$file")
-    args+=(-F "file=@$file;type=$type")
-    curl "${args[@]}"
+    curl -s -o /dev/null -w "%{http_code}" -X PUT -H "content-type: $type" --data-binary "@$file" "$url"
   }
   owner=$(register8 owner)
   other=$(register8 other)
@@ -312,8 +307,8 @@ if [[ "${SMOKE_PHASE:-0}" -ge 8 ]]; then
   call POST /api/v1/files/uploads "$owner" "{\"purpose\":\"consultation-attachment\",\"filename\":\"smoke-report.pdf\",\"contentType\":\"application/pdf\",\"sizeBytes\":$size}"
   expect_code "start an upload" 201
   fid=$(echo "$BODY" | json ".data.file.id")
-  stored=$(send_form "$pdf" application/pdf)
-  [[ "$stored" == 204 ]] && pass "object storage accepts the presigned upload (204)" || fail "presigned upload: $stored"
+  stored=$(send_upload "$pdf" application/pdf)
+  [[ "$stored" == 200 ]] && pass "object storage accepts the presigned upload (200)" || fail "presigned upload: $stored"
   call POST "/api/v1/files/$fid/complete" "$owner"
   expect_code "complete the upload" 200
   [[ "$(echo "$BODY" | json ".data.file.status")" == READY ]] && pass "file is READY" || fail "file status: ${BODY:0:160}"
@@ -333,7 +328,7 @@ if [[ "${SMOKE_PHASE:-0}" -ge 8 ]]; then
   tsize=$(wc -c < "$txt" | tr -d ' ')
   call POST /api/v1/files/uploads "$owner" "{\"purpose\":\"consultation-attachment\",\"filename\":\"fake.png\",\"contentType\":\"image/png\",\"sizeBytes\":$tsize}"
   fake=$(echo "$BODY" | json ".data.file.id")
-  stored=$(send_form "$txt" image/png)
+  stored=$(send_upload "$txt" image/png)
   call POST "/api/v1/files/$fake/complete" "$owner"
   expect_code "content that is not the declared type is rejected" 422
   call POST /api/v1/files/uploads "$owner" '{"purpose":"doctor-verification","filename":"x.pdf","contentType":"application/pdf","sizeBytes":10}'
@@ -362,7 +357,7 @@ if [[ "${SMOKE_PHASE:-0}" -ge 9 ]]; then
   for name in licence degree id; do
     call POST /api/v1/files/uploads "$doctok" "{\"purpose\":\"doctor-verification\",\"filename\":\"$name.pdf\",\"contentType\":\"application/pdf\",\"sizeBytes\":$size}"
     fid=$(echo "$BODY" | json ".data.file.id")
-    send_form "$pdf" application/pdf >/dev/null
+    send_upload "$pdf" application/pdf >/dev/null
     call POST "/api/v1/files/$fid/complete" "$doctok"
     files+=("$fid")
   done

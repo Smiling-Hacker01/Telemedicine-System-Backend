@@ -19,13 +19,16 @@ export const fileSchema = z.object({
   createdAt: dateTime,
 });
 
+/**
+ * Where and how to send the file: PUT its bytes as the request body to `url`
+ * with exactly `headers`. The store refuses another type or a size other
+ * than `sizeBytes`.
+ */
 export const presignedUploadSchema = z.object({
-  method: z.literal("POST"),
+  method: z.literal("PUT"),
   url: z.string(),
-  fields: z.record(z.string(), z.string()),
-  /** The form field the file must be sent in, after every entry of `fields`. */
-  fileField: z.literal("file"),
-  maxBytes: z.number().int(),
+  headers: z.record(z.string(), z.string()),
+  sizeBytes: z.number().int(),
   expiresAt: dateTime,
 });
 

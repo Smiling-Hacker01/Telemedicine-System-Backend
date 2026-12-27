@@ -29,11 +29,10 @@ export class FilesController {
       data: {
         file: toFileDto(file),
         upload: {
-          method: "POST" as const,
+          method: "PUT" as const,
           url: upload.url,
-          fields: upload.fields,
-          fileField: "file" as const,
-          maxBytes: file.maxBytes,
+          headers: upload.headers,
+          sizeBytes: file.maxBytes,
           expiresAt: upload.expiresAt,
         },
       },
