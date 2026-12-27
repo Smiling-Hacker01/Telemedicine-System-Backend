@@ -12,6 +12,7 @@
  * for a booking that was cancelled or moved is removed from the queue, and
  * if it runs anyway it sees the change and does nothing.
  */
+import { doctorDisplayName } from "../../shared/utils/names.js";
 import {
   ConsultationStatus,
   NotificationType,
@@ -115,12 +116,18 @@ export function preferencesOf(row: NotificationPreference | null): Preferences {
   };
 }
 
-function toRecipient(row: RecipientRow, fallbackName: string): Recipient {
+function toRecipient(
+  row: RecipientRow,
+  fallbackName: string,
+  opts: { doctor?: boolean } = {},
+): Recipient {
   const first = row.profile?.firstName.trim() ?? "";
-  const full = [row.profile?.firstName, row.profile?.lastName]
-    .map((s) => s?.trim())
-    .filter(Boolean)
-    .join(" ");
+  const full = opts.doctor
+    ? (doctorDisplayName(row.profile) ?? "")
+    : [row.profile?.firstName, row.profile?.lastName]
+        .map((s) => s?.trim())
+        .filter(Boolean)
+        .join(" ");
   const prefs = preferencesOf(row.notificationPrefs);
   return {
     id: row.id,
@@ -334,7 +341,7 @@ export class NotificationsService {
   private parties(c: LoadedConsultation) {
     return {
       patient: toRecipient(c.patient, "Patient"),
-      doctor: toRecipient(c.doctor.user, "Your doctor"),
+      doctor: toRecipient(c.doctor.user, "Your doctor", { doctor: true }),
     };
   }
 
@@ -622,7 +629,7 @@ export class NotificationsService {
       select: { user: { select: recipientSelect } },
     });
     if (!doctor) return { skip: "doctor not found" };
-    const r = toRecipient(doctor.user, "Doctor");
+    const r = toRecipient(doctor.user, "Doctor", { doctor: true });
     const text = {
       APPROVED: [
         "Verification approved",

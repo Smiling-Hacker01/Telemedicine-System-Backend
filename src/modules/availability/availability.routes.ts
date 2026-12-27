@@ -21,9 +21,11 @@ import {
 import {
   bulkCreateSlotsSchema,
   createSlotSchema,
+  queryMySlotsSchema,
   querySlotsSchema,
   type BulkCreateSlotsInput,
   type CreateSlotInput,
+  type QueryMySlotsInput,
 } from "./availability.schemas.js";
 
 const tags = ["Availability"];
@@ -54,6 +56,20 @@ export async function availabilityRoutes(fastify: FastifyInstance) {
       },
     },
     availabilityController.getSlots,
+  );
+
+  // The caller's own slots, whatever their verification state.
+  app.get<{ Querystring: QueryMySlotsInput }>(
+    "/mine",
+    {
+      schema: {
+        tags,
+        querystring: queryMySlotsSchema,
+        response: { 200: slotListResponse },
+      },
+      preHandler: doctorOnly,
+    },
+    availabilityController.getMySlots,
   );
 
   app.post<{ Body: CreateSlotInput }>(

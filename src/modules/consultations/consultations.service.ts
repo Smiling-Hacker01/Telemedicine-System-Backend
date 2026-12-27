@@ -9,6 +9,7 @@ import { notificationsService } from "../notifications/notifications.service.js"
 import { auditService } from "../../shared/security/audit.service.js";
 import {
   ConcurrencyConflictError,
+  ConsultationNotOpenError,
   ConsultationNotesLockedError,
   NotFoundError,
   ForbiddenError,
@@ -37,6 +38,7 @@ import {
   type ConsultationView,
 } from "./consultations.dto.js";
 import { auditConsultationView } from "./consultation-audit.js";
+import { canCommunicate } from "./open-window.js";
 import { sealNote } from "./notes-crypto.js";
 import { TX_LIMITS } from "../../shared/db/transaction-retry.js";
 import { EARNING_STATUSES, ledgerService } from "../payments/ledger.service.js";
@@ -101,6 +103,16 @@ export class ConsultationsService {
     if (!check.ok) throw new InvalidStateTransitionError(check.reason);
 
     const now = new Date();
+    // Starting opens the room, so it follows the same window as joining it:
+    // from 10 minutes before the booked start until the booked end.
+    if (
+      from === ConsultationStatus.SCHEDULED &&
+      to === ConsultationStatus.IN_PROGRESS
+    ) {
+      const open = canCommunicate(consultation, now);
+      if (!open.ok)
+        throw new ConsultationNotOpenError(open.reason, open.message);
+    }
     const data: Prisma.ConsultationUpdateManyMutationInput = { status: to };
     if (
       to === ConsultationStatus.IN_PROGRESS &&
