@@ -1,0 +1,134 @@
+# Render Blueprint for the backend on Render's free plan: one web service
+# runs migrations, the API and the job worker (node dist/start-all.js), and
+# a free Key Value instance holds the job queue. The database is Neon's free
+# Postgres (Render's free Postgres expires after 30 days); files go to
+# Cloudflare R2, email to Brevo, calls to LiveKit Cloud.
+# Step by step: docs/deployment-render.md.
+#
+# Values marked sync: false are asked for once, when the Blueprint is
+# created; nothing secret is written here.
+
+previews:
+  generation: off
+
+services:
+  - type: keyvalue
+    name: divish-redis
+    plan: free
+    region: singapore
+    # The job queue must not lose jobs to make room (Render's advice for queues).
+    maxmemoryPolicy: noeviction
+    # Reachable only from services in this workspace.
+    ipAllowList: []
+
+  - type: web
+    name: divish-api
+    runtime: docker
+    plan: free
+    region: singapore
+    branch: main
+    dockerfilePath: ./Dockerfile
+    # The free plan has no background workers and no pre-deploy command.
+    dockerCommand: node dist/start-all.js --migrate
+    healthCheckPath: /healthz
+    autoDeployTrigger: commit
+    buildFilter:
+      ignoredPaths:
+        - docs/**
+        - tests/**
+        - "**/*.md"
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: PORT
+        value: "3000"
+      - key: LOG_LEVEL
+        value: info
+      - key: ENABLE_API_DOCS
+        value: "false"
+
+      # Neon's free Postgres: the direct (not pooled) connection string.
+      - key: DATABASE_URL
+        sync: false
+      # The API and the worker each keep this many connections.
+      - key: DATABASE_POOL_MAX
+        value: "5"
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: divish-redis
+          property: connectionString
+
+      # Addresses: this service's URL and the web app's (Render shows both).
+      - key: API_PUBLIC_URL
+        sync: false
+      - key: APP_PUBLIC_URL
+        sync: false
+      - key: CORS_ORIGIN
+        sync: false
+
+      # Secrets Render generates (base64, 256 bits).
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_MFA_SECRET
+        generateValue: true
+      - key: PRESCRIPTION_SIGNING_KEY
+        generateValue: true
+      - key: PAYMENT_WEBHOOK_SECRET
+        generateValue: true
+      # 64 hex characters each: openssl rand -hex 32. Keep a copy outside
+      # Render; encrypted data cannot be read without them.
+      - key: DATA_ENCRYPTION_KEY
+        sync: false
+      - key: MFA_ENCRYPTION_KEY
+        sync: false
+
+      # Email (Brevo)
+      - key: EMAIL_PROVIDER
+        value: brevo
+      - key: BREVO_API_KEY
+        sync: false
+      - key: MAIL_FROM
+        sync: false
+
+      # Files (Cloudflare R2)
+      - key: S3_ENDPOINT
+        sync: false
+      - key: S3_PUBLIC_ENDPOINT
+        sync: false
+      - key: S3_REGION
+        value: auto
+      - key: S3_BUCKET
+        value: divish-files
+      - key: S3_FORCE_PATH_STYLE
+        value: "true"
+      - key: S3_ACCESS_KEY_ID
+        sync: false
+      - key: S3_SECRET_ACCESS_KEY
+        sync: false
+
+      # Calls (LiveKit Cloud)
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_PUBLIC_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+
+      # Payments (Razorpay test keys first)
+      - key: PAYMENT_PROVIDER
+        value: razorpay
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+
+      # Invoices
+      - key: INVOICE_SELLER_NAME
+        value: Divish Telemedicine
+      - key: INVOICE_GST_PERCENT
+        value: "0"

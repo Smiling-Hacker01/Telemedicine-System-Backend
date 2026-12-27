@@ -67,7 +67,7 @@ describe("Files API (Phase 8)", () => {
     const started = await startUpload(user);
     expect(started.statusCode).toBe(201);
     const { file, upload } = started.json().data;
-    expect(await sendToStorage(upload, PDF, "application/pdf")).toBe(204);
+    expect(await sendToStorage(upload, PDF, "application/pdf")).toBe(200);
     expect((await complete(user, file.id)).statusCode).toBe(200);
     return file.id;
   }
@@ -103,14 +103,17 @@ describe("Files API (Phase 8)", () => {
       });
       expect(file).not.toHaveProperty("objectKey");
       expect(upload).toMatchObject({
-        method: "POST",
-        fileField: "file",
-        maxBytes: PDF.length,
+        method: "PUT",
+        headers: { "content-type": "application/pdf" },
+        sizeBytes: PDF.length,
       });
-      expect(upload.fields).toHaveProperty("Policy");
+      // The signature covers the type and the size, not just the key.
+      expect(new URL(upload.url).searchParams.get("X-Amz-SignedHeaders")).toBe(
+        "content-length;content-type;host",
+      );
       expect(new Date(upload.expiresAt).getTime()).toBeGreaterThan(Date.now());
 
-      expect(await sendToStorage(upload, PDF, "application/pdf")).toBe(204);
+      expect(await sendToStorage(upload, PDF, "application/pdf")).toBe(200);
 
       const done = await complete(users.patient, file.id);
       expect(done.statusCode).toBe(200);
@@ -164,7 +167,7 @@ describe("Files API (Phase 8)", () => {
       });
       expect(started.statusCode).toBe(201);
       const { file, upload } = started.json().data;
-      expect(await sendToStorage(upload, PNG, "image/png")).toBe(204);
+      expect(await sendToStorage(upload, PNG, "image/png")).toBe(200);
       const done = await complete(users.doctor, file.id);
       expect(done.statusCode).toBe(200);
       expect(done.json().data.file.status).toBe("READY");
@@ -271,19 +274,23 @@ describe("Files API (Phase 8)", () => {
   });
 
   describe("bad uploads", () => {
-    it("storage refuses more bytes than declared, or another content type", async () => {
+    it("storage refuses another size, another content type or another key", async () => {
       const started = await startUpload(users.patient);
       const { file, upload } = started.json().data;
       const bigger = Buffer.concat([PDF, Buffer.alloc(10, 0x20)]);
-      expect(await sendToStorage(upload, bigger, "application/pdf")).toBe(400);
+      expect(await sendToStorage(upload, bigger, "application/pdf")).toBe(403);
       expect(
-        await sendToStorage(upload, PDF, "text/html", {
-          "Content-Type": "text/html",
-        }),
+        await sendToStorage(upload, PDF.subarray(1), "application/pdf"),
       ).toBe(403);
+      expect(await sendToStorage(upload, PDF, "text/html")).toBe(403);
+      const elsewhere = new URL(upload.url);
+      elsewhere.pathname = elsewhere.pathname.replace(
+        /[^/]+$/,
+        "somebody-else",
+      );
       expect(
         await sendToStorage(upload, PDF, "application/pdf", {
-          key: "consultation-attachment/somebody-else",
+          url: elsewhere.toString(),
         }),
       ).toBe(403);
 
@@ -291,7 +298,7 @@ describe("Files API (Phase 8)", () => {
       expect(early.statusCode).toBe(409);
       expect(early.json().errorCode).toBe("UPLOAD_INCOMPLETE");
       // Still pending: the real upload can follow.
-      expect(await sendToStorage(upload, PDF, "application/pdf")).toBe(204);
+      expect(await sendToStorage(upload, PDF, "application/pdf")).toBe(200);
       expect((await complete(users.patient, file.id)).statusCode).toBe(200);
     });
 
@@ -303,8 +310,10 @@ describe("Files API (Phase 8)", () => {
       });
       const { file, upload } = started.json().data;
       // Declared PNG, the browser label says PNG, the bytes are HTML.
-      const html = Buffer.from("<html><script>alert(1)</script></html>");
-      expect(await sendToStorage(upload, html, "image/png")).toBe(204);
+      const html = Buffer.from(
+        "<html><script>alert(1)</script></html>".padEnd(64, " "),
+      );
+      expect(await sendToStorage(upload, html, "image/png")).toBe(200);
 
       const res = await complete(users.patient, file.id);
       expect(res.statusCode).toBe(422);
@@ -337,7 +346,7 @@ describe("Files API (Phase 8)", () => {
         sizeBytes: PDF.length,
       });
       const { file, upload } = started.json().data;
-      expect(await sendToStorage(upload, PDF, "image/png")).toBe(204);
+      expect(await sendToStorage(upload, PDF, "image/png")).toBe(200);
       const res = await complete(users.patient, file.id);
       expect(res.statusCode).toBe(422);
       expect(res.json().detail).toMatch(/application\/pdf, not image\/png/);
@@ -346,7 +355,7 @@ describe("Files API (Phase 8)", () => {
     it("an upload cannot be completed after its window closes", async () => {
       const started = await startUpload(users.patient);
       const { file, upload } = started.json().data;
-      expect(await sendToStorage(upload, PDF, "application/pdf")).toBe(204);
+      expect(await sendToStorage(upload, PDF, "application/pdf")).toBe(200);
       await prisma.fileUpload.update({
         where: { id: file.id },
         data: { expiresAt: new Date(Date.now() - 1000) },
@@ -364,7 +373,7 @@ describe("Files API (Phase 8)", () => {
     it("racing completions both succeed, and one completion is recorded", async () => {
       const started = await startUpload(users.patient);
       const { file, upload } = started.json().data;
-      expect(await sendToStorage(upload, PDF, "application/pdf")).toBe(204);
+      expect(await sendToStorage(upload, PDF, "application/pdf")).toBe(200);
       const results = await Promise.all(
         Array.from({ length: 5 }, () => complete(users.patient, file.id)),
       );

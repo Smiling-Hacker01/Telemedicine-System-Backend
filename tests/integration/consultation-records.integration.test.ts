@@ -172,7 +172,7 @@ describe("Consultation records (Phase 11)", () => {
         purpose: PURPOSE,
         filename: "scan.png",
         contentType: "image/png",
-        sizeBytes: 1000,
+        sizeBytes: PDF.length,
       });
       const { file, upload: form } = started.json().data;
       // Declared a PNG, sent a PDF.

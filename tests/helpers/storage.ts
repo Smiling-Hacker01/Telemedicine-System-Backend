@@ -17,27 +17,27 @@ export const PNG = Buffer.concat([
   Buffer.alloc(64, 1),
 ]);
 
-export interface UploadForm {
+export interface UploadTarget {
   url: string;
-  fields: Record<string, string>;
+  headers: Record<string, string>;
 }
 
-/** Sends a file to storage the way a browser form would. */
+/**
+ * Sends a file to storage the way a browser does: PUT with the upload's
+ * headers, the content type given here, and the body (whose length the
+ * client sets as Content-Length). `url` sends it somewhere else.
+ */
 export async function sendToStorage(
-  upload: UploadForm,
+  upload: UploadTarget,
   body: Buffer,
   contentType: string,
-  fieldOverrides: Record<string, string> = {},
+  opts: { url?: string } = {},
 ): Promise<number> {
-  const form = new FormData();
-  for (const [k, v] of Object.entries({
-    ...upload.fields,
-    ...fieldOverrides,
-  })) {
-    form.append(k, v);
-  }
-  form.append("file", new Blob([body], { type: contentType }), "upload.bin");
-  const res = await fetch(upload.url, { method: "POST", body: form });
+  const res = await fetch(opts.url ?? upload.url, {
+    method: "PUT",
+    headers: { ...upload.headers, "content-type": contentType },
+    body: new Uint8Array(body),
+  });
   await res.arrayBuffer();
   return res.status;
 }
@@ -69,7 +69,7 @@ export async function uploadPdf(
   }
   const { file, upload } = started.json().data;
   const sent = await sendToStorage(upload, PDF, "application/pdf");
-  if (sent !== 204) throw new Error(`storage answered ${sent}`);
+  if (sent !== 200) throw new Error(`storage answered ${sent}`);
   if (opts.complete !== false) {
     const done = await app.inject({
       method: "POST",

@@ -3,9 +3,11 @@
  * in production, SeaweedFS in development and tests). The bucket is
  * private: clients only ever get short-lived presigned URLs.
  *
- * Uploads use a presigned POST policy, so the store itself enforces the
- * exact key, the content type and the size range; the server still checks
- * the stored bytes before trusting them.
+ * Uploads use a presigned PUT URL whose signature covers the key, the
+ * content type and the exact size, so the store itself refuses anything
+ * else; the server still checks the stored bytes before trusting them. PUT,
+ * unlike a POST policy, works on every S3-compatible store (Cloudflare R2
+ * and Backblaze B2 have no POST uploads).
  */
 import {
   CreateBucketCommand,
@@ -17,16 +19,15 @@ import {
   S3Client,
   type S3ClientConfig,
 } from "@aws-sdk/client-s3";
-import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import { env } from "../../config/environment.js";
 import { logger } from "../../config/logger.js";
 
 export interface PresignedUpload {
-  /** POST the form here. */
+  /** PUT the file's bytes here. */
   url: string;
-  /** Send these form fields first, then the file as the `file` field. */
-  fields: Record<string, string>;
+  /** Send exactly these headers; the signature covers them. */
+  headers: Record<string, string>;
   expiresAt: Date;
 }
 
@@ -39,7 +40,8 @@ export interface ObjectStorage {
   presignUpload(opts: {
     key: string;
     contentType: string;
-    maxBytes: number;
+    /** The exact size the file must have. */
+    sizeBytes: number;
     expiresInSec: number;
   }): Promise<PresignedUpload>;
   presignDownload(opts: {
@@ -95,6 +97,9 @@ export function contentDisposition(filename: string): string {
   return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 }
 
+/** Headers an upload URL's signature covers besides the host. */
+const UPLOAD_SIGNED_HEADERS = new Set(["content-type", "content-length"]);
+
 export const S3_CONNECT_TIMEOUT_MS = 5_000;
 export const S3_REQUEST_TIMEOUT_MS = 30_000;
 
@@ -123,9 +128,14 @@ export class S3ObjectStorage implements ObjectStorage {
       maxAttempts: 3,
     };
     this.client = new S3Client({ ...base, endpoint: settings.endpoint });
-    this.signer = settings.publicEndpoint
-      ? new S3Client({ ...base, endpoint: settings.publicEndpoint })
-      : this.client;
+    // Browsers use these URLs. Without WHEN_REQUIRED the SDK adds a CRC32
+    // checksum of an empty body to every upload URL, and the store then
+    // refuses the real file.
+    this.signer = new S3Client({
+      ...base,
+      endpoint: settings.publicEndpoint ?? settings.endpoint,
+      requestChecksumCalculation: "WHEN_REQUIRED",
+    });
     this.bucket = settings.bucket;
   }
 
@@ -142,22 +152,32 @@ export class S3ObjectStorage implements ObjectStorage {
   async presignUpload(opts: {
     key: string;
     contentType: string;
-    maxBytes: number;
+    sizeBytes: number;
     expiresInSec: number;
   }): Promise<PresignedUpload> {
-    const { url, fields } = await createPresignedPost(this.signer, {
-      Bucket: this.bucket,
-      Key: opts.key,
-      Expires: opts.expiresInSec,
-      Fields: { "Content-Type": opts.contentType },
-      Conditions: [
-        ["content-length-range", 1, opts.maxBytes],
-        ["eq", "$Content-Type", opts.contentType],
-      ],
-    });
+    if (!Number.isInteger(opts.sizeBytes) || opts.sizeBytes < 1) {
+      throw new RangeError("An upload needs a size of at least 1 byte");
+    }
+    const url = await getSignedUrl(
+      this.signer,
+      new PutObjectCommand({
+        Bucket: this.bucket,
+        Key: opts.key,
+        ContentType: opts.contentType,
+        ContentLength: opts.sizeBytes,
+      }),
+      {
+        expiresIn: opts.expiresInSec,
+        // Signed, not hoisted into the query: a different type or size
+        // fails the signature check at the store.
+        signableHeaders: UPLOAD_SIGNED_HEADERS,
+        unhoistableHeaders: UPLOAD_SIGNED_HEADERS,
+      },
+    );
     return {
       url,
-      fields,
+      // A browser sends Content-Length by itself, from the body.
+      headers: { "content-type": opts.contentType },
       expiresAt: new Date(Date.now() + opts.expiresInSec * 1000),
     };
   }
