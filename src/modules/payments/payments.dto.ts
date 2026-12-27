@@ -1,3 +1,4 @@
+import { doctorDisplayName } from "../../shared/utils/names.js";
 import { z } from "zod";
 import {
   ConsultationStatus,
@@ -10,9 +11,9 @@ import {
   type Refund,
 } from "@prisma/client";
 import { dateTime, decimalString } from "../../shared/http/response-schemas.js";
-import { fullName } from "./invoices.service.js";
 import type { LedgerEntryView } from "./ledger.service.js";
 import { publicPayment, type PaymentRecord } from "./payments.service.js";
+import { fundsOf } from "./funds.js";
 
 /** A payment as the booking's parties see it; provider internals stay out. */
 export const paymentViewSchema = z.object({
@@ -86,9 +87,40 @@ export const paymentRecordSchema = paymentViewSchema.extend({
   createdAt: dateTime,
 });
 
+export const disputeSchema = z.object({
+  id: z.string(),
+  paymentId: z.string(),
+  providerDisputeId: z.string().nullable(),
+  amount: decimalString,
+  reason: z.string(),
+  status: z.nativeEnum(DisputeStatus),
+  respondBy: dateTime.nullable(),
+  note: z.string().nullable(),
+  resolvedAt: dateTime.nullable(),
+  createdAt: dateTime,
+  updatedAt: dateTime,
+});
+
+/**
+ * Where a paid payment's money is, worked out by the same rule the refund and
+ * dispute endpoints apply, so a dialog can show what is left exactly.
+ */
+export const fundsSchema = z.object({
+  /** Gone back: processed refunds and lost disputes. */
+  returned: decimalString,
+  /** Refunds the provider has not finished. */
+  refunding: decimalString,
+  /** Held back while a bank decides a dispute. */
+  disputed: decimalString,
+  /** What can still be refunded or disputed. */
+  available: decimalString,
+});
+
 export const adminPaymentRecordSchema = paymentRecordSchema.extend({
   patientId: z.string(),
   refunds: z.array(adminRefundSchema),
+  disputes: z.array(disputeSchema),
+  funds: fundsSchema,
 });
 
 export function toAdminRefund(r: Refund): z.output<typeof adminRefundSchema> {
@@ -112,6 +144,7 @@ export function toPaymentRecord(
   p: PaymentRecord,
 ): z.output<typeof adminPaymentRecordSchema> {
   const c = p.consultation;
+  const { returned, refunding, disputed, available } = fundsOf(p);
   return {
     ...publicPayment(p),
     bookingReference: c.bookingReference,
@@ -120,10 +153,12 @@ export function toPaymentRecord(
     patientId: c.patientId,
     doctor: {
       id: c.doctor.id,
-      name: fullName(c.doctor.user.profile, "Doctor"),
+      name: doctorDisplayName(c.doctor.user.profile) ?? "Doctor",
     },
     invoiceNumber: p.invoice?.number ?? null,
     refunds: p.refunds.map(toAdminRefund),
+    disputes: p.disputes,
+    funds: { returned, refunding, disputed, available },
     createdAt: p.createdAt,
   };
 }
@@ -153,20 +188,6 @@ export function toInvoiceDto(
     download,
   };
 }
-
-export const disputeSchema = z.object({
-  id: z.string(),
-  paymentId: z.string(),
-  providerDisputeId: z.string().nullable(),
-  amount: decimalString,
-  reason: z.string(),
-  status: z.nativeEnum(DisputeStatus),
-  respondBy: dateTime.nullable(),
-  note: z.string().nullable(),
-  resolvedAt: dateTime.nullable(),
-  createdAt: dateTime,
-  updatedAt: dateTime,
-});
 
 export const ledgerEntrySchema = z.object({
   id: z.string(),

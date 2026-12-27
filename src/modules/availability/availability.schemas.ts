@@ -44,39 +44,56 @@ export const bulkCreateSlotsSchema = z
  * (`YYYY-MM-DD`) is read in `tz`: `startDate` from the start of that day,
  * `endDate` to the end of it. The public defaults are open slots from now on.
  */
-export const querySlotsSchema = z
-  .object({
-    doctorId: uuid("doctorId").optional(),
-    startDate: isoDateOrDateTime("startDate").optional(),
-    endDate: isoDateOrDateTime("endDate").optional(),
-    status: z.nativeEnum(SlotStatus).default(SlotStatus.AVAILABLE),
-    tz: timeZone("tz"),
-    ...pagination(500, 100),
-  })
-  .superRefine((q, ctx) => {
-    if (!q.doctorId && !(q.startDate && q.endDate)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["doctorId"],
-        message: "Give a doctorId, or both startDate and endDate",
-      });
-    }
-    // Bounds of one kind compare exactly here (two dates share the zone);
-    // a date with a date-time is checked once the date is resolved in `tz`.
-    if (
-      q.startDate &&
-      q.endDate &&
-      isDateOnly(q.startDate) === isDateOnly(q.endDate) &&
-      Date.parse(q.startDate) > Date.parse(q.endDate)
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["endDate"],
-        message: "startDate must not be after endDate",
-      });
-    }
-  });
+const slotQueryFields = z.object({
+  doctorId: uuid("doctorId").optional(),
+  startDate: isoDateOrDateTime("startDate").optional(),
+  endDate: isoDateOrDateTime("endDate").optional(),
+  status: z.nativeEnum(SlotStatus).default(SlotStatus.AVAILABLE),
+  tz: timeZone("tz"),
+  ...pagination(500, 100),
+});
+
+// Bounds of one kind compare exactly here (two dates share the zone); a date
+// with a date-time is checked once the date is resolved in `tz`.
+function checkDateOrder(
+  q: { startDate?: string; endDate?: string },
+  ctx: z.RefinementCtx,
+) {
+  if (
+    q.startDate &&
+    q.endDate &&
+    isDateOnly(q.startDate) === isDateOnly(q.endDate) &&
+    Date.parse(q.startDate) > Date.parse(q.endDate)
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["endDate"],
+      message: "startDate must not be after endDate",
+    });
+  }
+}
+
+export const querySlotsSchema = slotQueryFields.superRefine((q, ctx) => {
+  if (!q.doctorId && !(q.startDate && q.endDate)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["doctorId"],
+      message: "Give a doctorId, or both startDate and endDate",
+    });
+  }
+  checkDateOrder(q, ctx);
+});
+
+/**
+ * A doctor's own slots (`GET /availability/mine`): the same filters without
+ * a doctorId, and listed whatever the doctor's verification state, so a
+ * doctor awaiting review can see the open times they have added.
+ */
+export const queryMySlotsSchema = slotQueryFields
+  .omit({ doctorId: true })
+  .superRefine(checkDateOrder);
 
 export type CreateSlotInput = z.infer<typeof createSlotSchema>;
 export type BulkCreateSlotsInput = z.infer<typeof bulkCreateSlotsSchema>;
 export type QuerySlotsInput = z.infer<typeof querySlotsSchema>;
+export type QueryMySlotsInput = z.infer<typeof queryMySlotsSchema>;

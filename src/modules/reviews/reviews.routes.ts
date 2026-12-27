@@ -77,6 +77,32 @@ export async function reviewsRoutes(fastify: FastifyInstance) {
     },
   );
 
+  // "My review of this consultation", or null before one is written.
+  app.get(
+    "/consultations/:id/review",
+    {
+      schema: {
+        tags,
+        params: idParams,
+        response: {
+          200: success(z.object({ review: myReviewSchema.nullable() })),
+        },
+      },
+      preHandler: patientOnly,
+    },
+    async (request, reply) => {
+      const review = await reviewsService.findMineFor(
+        request.user!.userId,
+        request.params.id,
+      );
+      return reply.status(200).send({
+        success: true as const,
+        data: { review: review ? toMyReview(review) : null },
+        correlationId: request.correlationId,
+      });
+    },
+  );
+
   app.patch(
     "/reviews/:id",
     {

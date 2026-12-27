@@ -6,6 +6,7 @@ import {
 import type {
   BulkCreateSlotsInput,
   CreateSlotInput,
+  QueryMySlotsInput,
   QuerySlotsInput,
 } from "./availability.schemas.js";
 import { requestMeta } from "../../shared/http/request-meta.js";
@@ -56,6 +57,23 @@ export class AvailabilityController {
     reply: FastifyReply,
   ) => {
     const result = await this.service.getSlots(request.query);
+
+    return reply.status(200).send({
+      success: true,
+      data: result.items,
+      meta: result.meta,
+      correlationId: request.correlationId,
+    });
+  };
+
+  getMySlots = async (
+    request: FastifyRequest<{ Querystring: QueryMySlotsInput }>,
+    reply: FastifyReply,
+  ) => {
+    const result = await this.service.getMySlots(
+      request.user!.userId,
+      request.query,
+    );
 
     return reply.status(200).send({
       success: true,
