@@ -183,8 +183,10 @@ The application will start with the following endpoints:
 | `METRICS_TOKEN` | Bearer token Prometheus sends to `/metrics` (min 32 chars, distinct from other secrets). Unset: open in development, disabled in production | none |
 | `ENABLE_API_DOCS` | Serve Swagger UI and `/docs/json` | `true` outside production, `false` in production |
 | `JOB_CONCURRENCY` / `JOB_MAX_ATTEMPTS` | Jobs one worker runs at once / attempts before a job is dead-lettered (retries back off 5 s, 10 s, 20 s, ...) | `5` / `5` |
+| `EMAIL_PROVIDER` | `smtp` (any SMTP server; Mailpit locally) or `brevo` (Brevo's transactional email API). A message the provider refuses is dead-lettered; outages, rate limits and key problems are retried | `smtp` |
+| `BREVO_API_KEY` / `BREVO_API_URL` | Brevo API key (required with `brevo`, distinct from other secrets) / API base (https in production) | none / `https://api.brevo.com/v3` |
 | `SMTP_HOST` / `SMTP_PORT` / `SMTP_SECURE` / `SMTP_USER` / `SMTP_PASSWORD` | Outgoing mail server (auth only when user and password are both set) | `localhost` / `1025` (`1026` for the compose Mailpit) / `false` |
-| `MAIL_FROM` | Sender of every email | `Divish Telemedicine <no-reply@divish.local>` |
+| `MAIL_FROM` | Sender of every email (`Name <address>` or an address; with `brevo` the address's domain must be authenticated in Brevo) | `Divish Telemedicine <no-reply@divish.local>` |
 | `APP_PUBLIC_URL` | Web app that links in emails open; must be https in production | `http://localhost:3001` |
 | `EMAIL_VERIFICATION_TTL_HOURS` / `PASSWORD_RESET_TTL_MIN` | Lifetime of the emailed links | `24` / `30` |
 | `SMS_PROVIDER` / `SMS_RATE_LIMIT_PER_HOUR` | SMS adapter (`dev` writes to the Redis list `sms:outbox`) / messages per number per hour | `dev` / `5` |
@@ -233,6 +235,8 @@ The database comprises 8 core business tables plus tables for idempotency, refre
 - **Ayurvedic Dermatologist**: `dr.ananya@divish.local` (Fee: ₹600)
 - **Ayurvedic Orthopedics**: `dr.rajesh@divish.local` (Fee: ₹850)
 - **Demo Patients**: `rahul.verma@example.com`, `sneha.patel@example.com`
+
+The seed is for development only: its password is public. A production system gets its first administrator from `node dist/cli/create-admin.js` (see [docs/deployment.md](docs/deployment.md)).
 
 ---
 
@@ -364,5 +368,6 @@ All assignment deliverables are fully implemented and documented:
 5. [5-Minute Video Demonstration Plan & Script](docs/demo-script.md)
 6. [OpenAPI 3.0 JSON Specification](docs/api/openapi.json) (generated from the route schemas; shared DTOs are named components)
 7. [Parking Lot: features deliberately not built yet](docs/parking-lot.md)
+8. [Production Deployment Guide](docs/deployment.md) (`docker-compose.prod.yml`, Caddy, LiveKit, Brevo, Razorpay, first admin, backups)
 8. [High-Load Benchmark Script](scripts/load-benchmark.ts)
 9. [Database Seed Script](prisma/seed.ts)

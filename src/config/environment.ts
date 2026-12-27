@@ -1,6 +1,7 @@
 import { z } from "zod";
 import dotenv from "dotenv";
 import { isValidTimeZone } from "../shared/utils/timezone.js";
+import { parseMailbox } from "../shared/utils/mailbox.js";
 import path from "path";
 
 // Load corresponding .env file based on NODE_ENV
@@ -186,7 +187,15 @@ const environmentSchema = z.object({
   // Attempts before a job is moved to the dead-letter queue.
   JOB_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
 
-  // Email (SMTP; Mailpit in development)
+  // Email. "smtp": any SMTP server (Mailpit in development). "brevo":
+  // Brevo's transactional email API over https.
+  EMAIL_PROVIDER: z.enum(["smtp", "brevo"]).default("smtp"),
+  BREVO_API_KEY: z.string().min(1).optional(),
+  BREVO_API_URL: z
+    .string()
+    .url()
+    .transform((u) => u.replace(/\/+$/, ""))
+    .default("https://api.brevo.com/v3"),
   SMTP_HOST: z.string().min(1).default("localhost"),
   SMTP_PORT: z.coerce.number().int().min(1).max(65_535).default(1025),
   // true: TLS from the first byte (port 465). false: STARTTLS when offered.
@@ -299,6 +308,7 @@ const DISTINCT_SECRETS = [
   "RAZORPAY_WEBHOOK_SECRET",
   "METRICS_TOKEN",
   "LIVEKIT_API_SECRET",
+  "BREVO_API_KEY",
 ] as const;
 
 export const refinedEnvironmentSchema = environmentSchema.superRefine(
@@ -324,6 +334,7 @@ export const refinedEnvironmentSchema = environmentSchema.superRefine(
       "APP_PUBLIC_URL",
       "API_PUBLIC_URL",
       "RAZORPAY_API_URL",
+      "BREVO_API_URL",
     ] as const) {
       if (e.NODE_ENV === "production" && !e[name].startsWith("https://")) {
         ctx.addIssue({
@@ -347,6 +358,22 @@ export const refinedEnvironmentSchema = environmentSchema.superRefine(
           });
         }
       }
+    }
+    if (e.EMAIL_PROVIDER === "brevo" && !e.BREVO_API_KEY) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["BREVO_API_KEY"],
+        message: "BREVO_API_KEY is required when EMAIL_PROVIDER is brevo",
+      });
+    }
+    // Brevo takes the sender as an address and a name, not one header line.
+    if (e.EMAIL_PROVIDER === "brevo" && !parseMailbox(e.MAIL_FROM)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["MAIL_FROM"],
+        message:
+          'MAIL_FROM must be "Name <address>" or an address when EMAIL_PROVIDER is brevo',
+      });
     }
     // Charging GST without a registration number on the invoice is not legal.
     if (e.INVOICE_GST_PERCENT > 0 && !e.INVOICE_GSTIN) {

@@ -9,7 +9,7 @@ import {
   renderEmail,
   type EmailTemplateName,
 } from "../../templates/email/index.js";
-import type { Mailer } from "../email/mailer.js";
+import { EmailRejectedError, type Mailer } from "../email/mailer.js";
 import type { SmsSender } from "../sms/sms-sender.js";
 import { JOB_PAYLOADS, type JobName } from "./definitions.js";
 
@@ -84,8 +84,16 @@ export function createJobHandlers(deps: JobHandlerDeps): JobHandlers {
       const rendered = await permanentOn4xx(async () =>
         renderEmail(job.template as EmailTemplateName, job.vars as never),
       );
-      // SMTP failures are transient as far as we can tell: retry.
-      return deps.mailer.send({ to: job.to, ...rendered });
+      // A refused message goes to the dead-letter queue; anything else
+      // (an outage, a rate limit, a bad key) is retried.
+      try {
+        return await deps.mailer.send({ to: job.to, ...rendered });
+      } catch (err) {
+        if (err instanceof EmailRejectedError) {
+          throw new PermanentJobError(err.message, { cause: err });
+        }
+        throw err;
+      }
     },
     "sms.send": async (payload) => {
       const job = parsePayload("sms.send", payload);

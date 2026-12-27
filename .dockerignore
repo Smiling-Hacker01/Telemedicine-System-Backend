@@ -1,0 +1,13 @@
+# Only what the image build needs is sent to Docker; secrets never are.
+.git
+node_modules
+dist
+coverage
+tests
+docs
+scripts
+.github
+.env
+.env.*
+!.env.example
+*.log
