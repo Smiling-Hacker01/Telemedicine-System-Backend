@@ -145,11 +145,12 @@ sum(increase(divish_consultation_bookings_total[1h]))
   - Stopping: send SIGTERM; the worker finishes running jobs, then exits.
 
 ### Runbook 5: File Uploads Failing
-- **Flow**: `POST /api/v1/files/uploads` → the client POSTs the file straight to object storage with the returned form → `POST /api/v1/files/:id/complete` checks size and content type (magic bytes) → `READY`. Downloads are 5-minute signed links issued after an access check and audited (`FILE_DOWNLOAD_URL_ISSUED`).
+- **Flow**: `POST /api/v1/files/uploads` → the client PUTs the file straight to object storage at the returned URL, with the returned headers → `POST /api/v1/files/:id/complete` checks size and content type (magic bytes) → `READY`. Downloads are 5-minute signed links issued after an access check and audited (`FILE_DOWNLOAD_URL_ISSUED`).
 - **Symptoms and causes**:
   - `503 SERVICE_UNAVAILABLE` from the files API: object storage unreachable or slow (connect timeout 5 s, request timeout 30 s, 3 attempts). Check `S3_ENDPOINT` and the storage service.
-  - Storage answers `403` to the upload form: the form expired (`FILE_UPLOAD_URL_TTL_SEC`), or the client changed a signed field (key, `Content-Type`).
-  - Storage answers `400 EntityTooLarge`: the file is larger than the declared `sizeBytes`.
+  - Storage answers `403` to the upload: the URL expired (`FILE_UPLOAD_URL_TTL_SEC`), or the request differs from what was signed: another key, another `Content-Type`, or a size other than the declared `sizeBytes`.
+  - Storage answers `400` to the upload and the URL carries `x-amz-checksum`: the URL was signed by a client without `requestChecksumCalculation: "WHEN_REQUIRED"`.
+  - A browser upload fails before reaching storage: the bucket's CORS rule must allow `PUT` and the `content-type` header from the web app's origin.
   - `409 UPLOAD_INCOMPLETE` on complete: the file never reached storage. `422 FILE_REJECTED`: the bytes are not the declared type (the object is deleted).
   - `429` on start: the user has 20 unfinished uploads; they expire after `FILE_PENDING_TTL_MIN`.
 - **Housekeeping**: the `files.cleanup` job (every 5 minutes) deletes objects of uploads left unfinished; a row whose object cannot be deleted stays `PENDING` and is retried. In production, also give the bucket a lifecycle rule as a backstop, block public access, and grant the app only object read/write/delete (no bucket administration).

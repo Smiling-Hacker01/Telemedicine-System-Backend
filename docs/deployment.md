@@ -58,15 +58,15 @@ Deploy from `main` in both. The compose file builds the web app from `../fronten
 
 1. Create a private bucket named `divish-files`. Do not make it public: downloads use signed links.
 2. Create an access key that can only reach this bucket.
-3. Add a CORS rule. Browsers upload straight to the bucket with a presigned POST form and download with signed GET links:
+3. Add a CORS rule. Browsers upload straight to the bucket with a presigned PUT URL (signed for the file's exact type and size) and download with signed GET links:
 
    ```json
    [
      {
        "AllowedOrigins": ["https://app.example.com"],
-       "AllowedMethods": ["GET", "POST"],
-       "AllowedHeaders": ["*"],
-       "MaxAgeSeconds": 3000
+       "AllowedMethods": ["GET", "PUT"],
+       "AllowedHeaders": ["content-type"],
+       "MaxAgeSeconds": 3600
      }
    ]
    ```

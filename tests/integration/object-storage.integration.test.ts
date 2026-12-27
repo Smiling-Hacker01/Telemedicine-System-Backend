@@ -42,24 +42,62 @@ describe("S3 object storage adapter", () => {
     await storage.delete(key);
   });
 
-  it("an upload policy expires", async () => {
+  it("an upload URL takes exactly the declared type and size, and expires", async () => {
     const key = `test/${randomUUID()}`;
     keys.push(key);
+    const body = Buffer.from("%PDF-1.4 upload");
+    const put = (url: string, bytes: Buffer, type: string) =>
+      fetch(url, {
+        method: "PUT",
+        headers: { "content-type": type },
+        body: new Uint8Array(bytes),
+      }).then(async (r) => {
+        await r.arrayBuffer();
+        return r.status;
+      });
+
     const upload = await storage.presignUpload({
       key,
       contentType: "application/pdf",
-      maxBytes: 100,
+      sizeBytes: body.length,
+      expiresInSec: 60,
+    });
+    expect(upload.headers).toEqual({ "content-type": "application/pdf" });
+    // No checksum of an empty body that would refuse the real file.
+    expect(upload.url).not.toMatch(/checksum/i);
+    expect(await put(upload.url, body, "image/png")).toBe(403);
+    expect(
+      await put(upload.url, Buffer.concat([body, body]), "application/pdf"),
+    ).toBe(403);
+    expect(await storage.head(key)).toBeNull();
+    expect(await put(upload.url, body, "application/pdf")).toBe(200);
+    expect(await storage.head(key)).toMatchObject({
+      size: body.length,
+      contentType: "application/pdf",
+    });
+
+    const short = await storage.presignUpload({
+      key: `${key}-late`,
+      contentType: "application/pdf",
+      sizeBytes: body.length,
       expiresInSec: 1,
     });
-    expect(upload.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(1000);
+    keys.push(`${key}-late`);
+    expect(short.expiresAt.getTime() - Date.now()).toBeLessThanOrEqual(1000);
     await new Promise((r) => setTimeout(r, 2100));
-    const form = new FormData();
-    for (const [k, v] of Object.entries(upload.fields)) form.append(k, v);
-    form.append("file", new Blob([Buffer.from("%PDF-")]), "a.pdf");
-    const res = await fetch(upload.url, { method: "POST", body: form });
-    await res.arrayBuffer();
-    expect(res.status).toBe(403);
-    expect(await storage.head(key)).toBeNull();
+    expect(await put(short.url, body, "application/pdf")).toBe(403);
+    expect(await storage.head(`${key}-late`)).toBeNull();
+  });
+
+  it("refuses to sign an upload of no bytes", async () => {
+    await expect(
+      storage.presignUpload({
+        key: `test/${randomUUID()}`,
+        contentType: "application/pdf",
+        sizeBytes: 0,
+        expiresInSec: 60,
+      }),
+    ).rejects.toThrow(RangeError);
   });
 
   describe("a storage server that never answers", () => {

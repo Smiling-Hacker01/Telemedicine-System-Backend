@@ -8,6 +8,7 @@
     "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
     "start:worker": "node dist/worker.js",
+    "start:all": "node dist/start-all.js",
     "dev:worker": "tsx watch src/worker.ts",
     "test": "node scripts/vitest.mjs run",
     "test:watch": "node scripts/vitest.mjs",
@@ -24,6 +25,7 @@
     "db:migrate": "prisma migrate dev",
     "db:migrate:deploy": "prisma migrate deploy",
     "db:seed": "tsx prisma/seed.ts",
+    "admin:create": "tsx src/cli/create-admin.ts",
     "benchmark": "tsx scripts/load-benchmark.ts",
     "openapi:generate": "tsx scripts/generate-openapi.ts",
     "openapi:check": "tsx scripts/generate-openapi.ts --check"
@@ -42,7 +44,6 @@
   "license": "ISC",
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1194.0",
-    "@aws-sdk/s3-presigned-post": "^3.1194.0",
     "@aws-sdk/s3-request-presigner": "^3.1194.0",
     "@fastify/cors": "^10.0.2",
     "@fastify/helmet": "^13.0.1",
