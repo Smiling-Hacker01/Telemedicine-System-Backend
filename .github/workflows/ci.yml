@@ -220,3 +220,16 @@ jobs:
             DATABASE_URL=${{ env.DATABASE_URL }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Production compose file and Caddy config are valid
+        env:
+          APP_DOMAIN: app.example.com
+          API_DOMAIN: api.example.com
+          LIVEKIT_DOMAIN: live.example.com
+        run: |
+          cp .env.production.example .env.production
+          sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci/; s/^LIVEKIT_API_SECRET=.*/LIVEKIT_API_SECRET=ci/' .env.production
+          docker compose --env-file .env.production -f docker-compose.prod.yml config --quiet
+          docker run --rm -e APP_DOMAIN -e API_DOMAIN -e LIVEKIT_DOMAIN \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2.10-alpine \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
