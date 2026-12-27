@@ -2485,25 +2485,19 @@
           "method": {
             "type": "string",
             "enum": [
-              "POST"
+              "PUT"
             ]
           },
           "url": {
             "type": "string"
           },
-          "fields": {
+          "headers": {
             "type": "object",
             "additionalProperties": {
               "type": "string"
             }
           },
-          "fileField": {
-            "type": "string",
-            "enum": [
-              "file"
-            ]
-          },
-          "maxBytes": {
+          "sizeBytes": {
             "type": "integer",
             "minimum": -9007199254740991,
             "maximum": 9007199254740991
@@ -2516,9 +2510,8 @@
         "required": [
           "method",
           "url",
-          "fields",
-          "fileField",
-          "maxBytes",
+          "headers",
+          "sizeBytes",
           "expiresAt"
         ],
         "additionalProperties": false

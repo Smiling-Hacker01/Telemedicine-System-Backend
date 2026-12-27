@@ -2,7 +2,7 @@
  * Direct-to-storage uploads (Phase 8).
  *
  * The API never streams file bytes. A client asks for an upload, gets a
- * presigned POST policy that only accepts the declared type and at most the
+ * presigned PUT URL that only accepts the declared type and exactly the
  * declared size, sends the file to object storage, then calls `complete`.
  * Completion checks the stored bytes (size, and type by content, not by
  * name) before the file becomes READY; a file that fails is deleted.
@@ -145,8 +145,8 @@ export class FilesService {
       upload = await this.storage.presignUpload({
         key: objectKey,
         contentType: input.contentType,
-        maxBytes: input.sizeBytes,
-        // The form must not outlive the upload it belongs to.
+        sizeBytes: input.sizeBytes,
+        // The URL must not outlive the upload it belongs to.
         expiresInSec: Math.min(this.settings.uploadUrlTtlSec, pendingTtlSec),
       });
     } catch (err) {
