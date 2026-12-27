@@ -1,4 +1,7 @@
 # Multi-stage production Dockerfile for Divish Telemedicine Backend
+# One image runs the API (default), the job worker (node dist/worker.js),
+# database migrations (prisma migrate deploy) and admin creation
+# (node dist/cli/create-admin.js).
 # Stage 1: Build & Prune
 FROM node:22-alpine AS builder
 
@@ -16,15 +19,16 @@ RUN npm ci
 
 COPY src ./src/
 
-# Build argument for Prisma Client type generation supplied by environment/build context
+# prisma.config.ts reads DATABASE_URL; generating the client never connects,
+# so a placeholder serves when no build argument is given. It is not kept
+# in the image: the real address comes from the environment at run time.
 ARG DATABASE_URL
-ENV DATABASE_URL=${DATABASE_URL}
-
-RUN npx prisma generate
+RUN DATABASE_URL="${DATABASE_URL:-postgresql://build:build@localhost:5432/build}" npx prisma generate
 RUN npm run build
 
-# Prune devDependencies
-RUN npm prune --production
+# Drop development dependencies (the Prisma CLI is a runtime dependency:
+# the image applies migrations)
+RUN npm prune --omit=dev
 
 # Stage 2: Minimal Production Runtime
 FROM node:22-alpine AS runner
@@ -54,5 +58,4 @@ EXPOSE 3000
 HEALTHCHECK --interval=10s --timeout=5s --start-period=15s --retries=3 \
   CMD wget --no-verbose --tries=1 --spider http://127.0.0.1:3000/healthz || exit 1
 
-# The same image runs the job worker: node dist/worker.js
 CMD ["node", "dist/server.js"]

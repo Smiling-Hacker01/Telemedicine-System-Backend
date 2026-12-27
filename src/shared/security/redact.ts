@@ -22,6 +22,7 @@ const EXACT_KEYS = new Set(
     "x-idempotency-key",
     "x-divish-signature",
     "x-razorpay-signature",
+    "api-key",
     "mfaRecoveryCodes",
     "recoveryCode",
     "recoveryCodes",
