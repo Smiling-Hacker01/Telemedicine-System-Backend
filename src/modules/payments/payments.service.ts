@@ -152,6 +152,7 @@ export function publicPayment(p: Payment) {
 /** A payment in a list, for its patient or an administrator. */
 export const paymentRecordInclude = {
   refunds: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
+  disputes: { orderBy: [{ createdAt: "asc" }, { id: "asc" }] },
   invoice: { select: { number: true } },
   consultation: {
     select: {

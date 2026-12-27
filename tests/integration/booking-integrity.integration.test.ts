@@ -612,8 +612,41 @@ describe("Phase 3 — booking integrity", () => {
       });
     });
 
+    it("starts only while the room is open, like joining", async () => {
+      const early = await openSlot({ startsInMinutes: 60 });
+      const { consultation: tomorrow } = await data.createBooking({
+        patientId: (await data.createPatient()).id,
+        doctor: early.doctor,
+        slot: early.slot,
+        status: ConsultationStatus.SCHEDULED,
+      });
+      const tooEarly = await patchStatus(early.doctorUser, tomorrow.id, {
+        status: "IN_PROGRESS",
+      });
+      expect(tooEarly.statusCode).toBe(409);
+      expect(tooEarly.json()).toMatchObject({
+        errorCode: "CONSULTATION_NOT_OPEN",
+        errors: { reason: "TOO_EARLY" },
+      });
+
+      // Ten minutes before the start the room is open, and so is starting.
+      const soon = await openSlot({ startsInMinutes: 9 });
+      const { consultation: now } = await data.createBooking({
+        patientId: (await data.createPatient()).id,
+        doctor: soon.doctor,
+        slot: soon.slot,
+        status: ConsultationStatus.SCHEDULED,
+      });
+      expect(
+        (await patchStatus(soon.doctorUser, now.id, { status: "IN_PROGRESS" }))
+          .statusCode,
+      ).toBe(200);
+    });
+
     it("walks SCHEDULED -> IN_PROGRESS -> COMPLETED and stamps the times", async () => {
-      const { slot, doctor, doctorUser } = await openSlot();
+      const { slot, doctor, doctorUser } = await openSlot({
+        startsInMinutes: 5,
+      });
       const { consultation } = await data.createBooking({
         patientId: (await data.createPatient()).id,
         doctor,
@@ -635,7 +668,9 @@ describe("Phase 3 — booking integrity", () => {
     });
 
     it("two parallel transitions from the same state: one wins, one gets 409", async () => {
-      const { slot, doctor, doctorUser } = await openSlot();
+      const { slot, doctor, doctorUser } = await openSlot({
+        startsInMinutes: 5,
+      });
       const { consultation } = await data.createBooking({
         patientId: (await data.createPatient()).id,
         doctor,

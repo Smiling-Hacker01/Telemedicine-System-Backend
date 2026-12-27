@@ -310,10 +310,13 @@ describe("PII/PHI leak scanner (Phase 5 exit)", () => {
     "/api/v1/bookings/by-reference/:reference": () =>
       `/api/v1/bookings/by-reference/${bookingReference}`,
     "/api/v1/availability/templates": () => "/api/v1/availability/templates",
+    "/api/v1/availability/mine": () => "/api/v1/availability/mine",
     "/api/v1/specialties": () => "/api/v1/specialties",
     "/api/v1/bookings/:id": () => `/api/v1/bookings/${consultationId}`,
     "/api/v1/consultations/:id": () =>
       `/api/v1/consultations/${consultationId}`,
+    "/api/v1/consultations/:id/review": () =>
+      `/api/v1/consultations/${consultationId}/review`,
     "/api/v1/consultations/:id/messages": () =>
       `/api/v1/consultations/${consultationId}/messages`,
     "/api/v1/consultations/:id/attachments": () =>

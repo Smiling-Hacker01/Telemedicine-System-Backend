@@ -91,13 +91,15 @@ export class AvailabilityRepository {
     startDate?: Date;
     endDate?: Date;
     status?: SlotStatus;
+    /** Only doctors the public may see (verified, active). Off for a doctor's own list. */
+    publicOnly: boolean;
     skip: number;
     take: number;
   }): Promise<{ items: AvailabilitySlot[]; total: number }> {
     const where: Prisma.AvailabilitySlotWhereInput = {
       doctorId: filters.doctorId,
       status: filters.status,
-      doctor: PUBLIC_DOCTOR,
+      doctor: filters.publicOnly ? PUBLIC_DOCTOR : undefined,
       startTime: { gte: filters.startDate, lte: filters.endDate },
     };
     const [items, total] = await Promise.all([

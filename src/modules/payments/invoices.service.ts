@@ -8,6 +8,7 @@
  * again; the invoice row, with the names and tax copied into it, is the
  * record.
  */
+import { doctorDisplayName } from "../../shared/utils/names.js";
 import { randomUUID } from "crypto";
 import {
   AuditOutcome,
@@ -229,7 +230,7 @@ export class InvoicesService {
             sequence,
             paymentId,
             patientName: fullName(patient.profile, "Patient"),
-            doctorName: fullName(doctor.user.profile, "Doctor"),
+            doctorName: doctorDisplayName(doctor.user.profile) ?? "Doctor",
             totalAmount: payment.amount,
             taxableAmount: taxable,
             gstRate,

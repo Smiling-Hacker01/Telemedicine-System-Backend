@@ -251,6 +251,28 @@ export class ReviewsService {
     return { items, total };
   }
 
+  /**
+   * The patient's review of one of their consultations, or null when they
+   * have not written one. Someone else's consultation is refused as in
+   * `create`.
+   */
+  async findMineFor(
+    patientId: string,
+    consultationId: string,
+  ): Promise<Review | null> {
+    const consultation = await prisma.consultation.findUnique({
+      where: { id: consultationId },
+      select: { patientId: true },
+    });
+    if (!consultation) throw new NotFoundError("Consultation", consultationId);
+    if (consultation.patientId !== patientId) {
+      throw new ForbiddenError(
+        "You can only see reviews of your own consultations",
+      );
+    }
+    return prisma.review.findUnique({ where: { consultationId } });
+  }
+
   async listMine(
     patientId: string,
     { page, limit }: { page: number; limit: number },

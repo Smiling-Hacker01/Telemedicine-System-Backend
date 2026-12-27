@@ -3,6 +3,7 @@
  * a new version that replaces the last one (Phase 12, decision D12); readers
  * get the version in force and the history.
  */
+import { doctorDisplayName } from "../../shared/utils/names.js";
 import crypto from "crypto";
 import {
   AuditOutcome,
@@ -69,8 +70,7 @@ const signingDoctor = {
 type SigningDoctor = Prisma.DoctorGetPayload<typeof signingDoctor>;
 
 function doctorNameOf(d: SigningDoctor): string {
-  const p = d.user.profile;
-  return `${p?.firstName ?? ""} ${p?.lastName ?? ""}`.trim() || "Doctor";
+  return doctorDisplayName(d.user.profile) ?? "Doctor";
 }
 
 export class PrescriptionsService {

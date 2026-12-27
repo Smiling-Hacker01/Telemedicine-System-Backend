@@ -23,6 +23,7 @@ import { expireUnpaidBookings } from "../../src/modules/bookings/booking-mainten
 import { invoicesService } from "../../src/modules/payments/invoices.service.js";
 import { refundsService } from "../../src/modules/payments/refunds.service.js";
 import { readQr } from "../helpers/pdf.js";
+import { bringVisitForward } from "../helpers/visit-time.js";
 import { deleteStoredObjects, uploadPdf } from "../helpers/storage.js";
 import {
   livekit,
@@ -140,7 +141,8 @@ describe("E2E journeys", () => {
     );
     expect(paid.json().status).toBe("PAYMENT_SUCCESS");
 
-    // The consultation: start, clinical notes, prescription, complete.
+    // The day of the visit: start, clinical notes, prescription, complete.
+    await bringVisitForward(id);
     const start = await call("PATCH", `/consultations/${id}/status`, {
       token: doctorToken,
       payload: { status: "IN_PROGRESS" },
@@ -929,6 +931,7 @@ describe("E2E journeys", () => {
     await pdf.arrayBuffer();
 
     // The visit: the doctor looks a medicine up and prescribes it.
+    await bringVisitForward(id);
     for (const status of ["IN_PROGRESS", "COMPLETED"]) {
       const res = await call("PATCH", `/consultations/${id}/status`, {
         token: doc,
@@ -1087,6 +1090,7 @@ describe("E2E journeys", () => {
       payload: { rating: 5 },
     });
     expect(early.json().errorCode).toBe("REVIEW_NOT_ALLOWED");
+    await bringVisitForward(id);
     for (const status of ["IN_PROGRESS", "COMPLETED"]) {
       const res = await call("PATCH", `/consultations/${id}/status`, {
         token: doc,

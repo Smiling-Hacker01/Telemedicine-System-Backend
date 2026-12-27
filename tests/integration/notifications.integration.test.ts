@@ -189,7 +189,7 @@ describe("Phase 13 — notifications", () => {
       const confirmed = patientInbox.find(
         (n) => n.type === NotificationType.BOOKING_CONFIRMED,
       )!;
-      expect(confirmed.body).toContain("Vaidya Sharma");
+      expect(confirmed.body).toContain("with Dr Vaidya Sharma");
       expect(confirmed.body).toContain(b.consultation.bookingReference);
       expect(confirmed.data).toEqual({
         consultationId: b.consultation.id,
@@ -214,7 +214,7 @@ describe("Phase 13 — notifications", () => {
         sent.find((e) => e.template === "booking-confirmed")!.vars,
       ).toMatchObject({
         firstName: "Asha",
-        doctorName: "Vaidya Sharma",
+        doctorName: "Dr Vaidya Sharma",
         bookingReference: b.consultation.bookingReference,
         startsAt: b.slot.startTime.toISOString(),
         timeZone: "Asia/Kolkata",
