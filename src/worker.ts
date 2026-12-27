@@ -14,7 +14,7 @@ import { env } from "./config/environment.js";
 import { logger } from "./config/logger.js";
 import { prisma } from "./config/database.js";
 import { closeRedis } from "./config/redis.js";
-import { SmtpMailer } from "./infrastructure/email/mailer.js";
+import { createMailer } from "./infrastructure/email/mailer.js";
 import { createSmsSender } from "./infrastructure/sms/sms-sender.js";
 import {
   getObjectStorage,
@@ -43,7 +43,7 @@ import { notificationsService } from "./modules/notifications/notifications.serv
 async function main() {
   initSentry();
   await prepareDevStorage();
-  const mailer = new SmtpMailer();
+  const mailer = createMailer();
   const handlers = createJobHandlers({
     mailer,
     sms: createSmsSender(),
@@ -88,7 +88,7 @@ async function main() {
       await worker.close();
       await connection.quit().catch(() => connection.disconnect());
       await queue.close();
-      mailer.close();
+      mailer.close?.();
       getObjectStorage().destroy();
       await prisma.$disconnect();
       await closeRedis();
