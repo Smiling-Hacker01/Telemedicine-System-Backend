@@ -1,0 +1,167 @@
+# Production: the API, the job worker, PostgreSQL, Redis, LiveKit, the web
+# app and Caddy (HTTPS) on one server. Files go to S3 or Cloudflare R2 and
+# email to Brevo; neither runs here. See docs/deployment.md.
+#
+#   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+#
+# Every value comes from .env.production (copy .env.production.example);
+# nothing secret is written in this file.
+
+# One image, built by the app service, runs the API, the worker and the
+# migrations; the others never pull it from a registry.
+x-backend: &backend
+  image: divish-backend:latest
+  pull_policy: never
+  restart: always
+  env_file: .env.production
+  environment:
+    NODE_ENV: production
+    DATABASE_URL: postgresql://divish_user:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/divish_telemedicine?schema=public
+    REDIS_URL: redis://redis:6379
+    LIVEKIT_URL: http://livekit:7880
+    LIVEKIT_PUBLIC_URL: wss://${LIVEKIT_DOMAIN:?set LIVEKIT_DOMAIN}
+    APP_PUBLIC_URL: https://${APP_DOMAIN:?set APP_DOMAIN}
+    API_PUBLIC_URL: https://${API_DOMAIN:?set API_DOMAIN}
+    CORS_ORIGIN: https://${APP_DOMAIN}
+  depends_on:
+    postgres:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+    migrate:
+      condition: service_completed_successfully
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: divish_user
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: divish_telemedicine
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U divish_user -d divish_telemedicine"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: always
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Applies pending migrations, then exits; the API and worker wait for it.
+  migrate:
+    image: divish-backend:latest
+    pull_policy: never
+    command: ["./node_modules/.bin/prisma", "migrate", "deploy"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    environment:
+      DATABASE_URL: postgresql://divish_user:${POSTGRES_PASSWORD}@postgres:5432/divish_telemedicine?schema=public
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  app:
+    <<: *backend
+    build:
+      context: .
+      dockerfile: Dockerfile
+    pull_policy: build
+    # Reached only through Caddy and the web app; no port on the host.
+    expose:
+      - "3000"
+
+  worker:
+    <<: *backend
+    command: ["node", "dist/worker.js"]
+    healthcheck:
+      disable: true
+
+  # Video and audio calls. Signalling goes through Caddy (wss); media needs
+  # 7881/tcp and 7882/udp open on the server's firewall.
+  livekit:
+    image: livekit/livekit-server:v1.9.12
+    restart: always
+    environment:
+      LIVEKIT_CONFIG: |
+        port: 7880
+        rtc:
+          tcp_port: 7881
+          udp_port: 7882
+          use_external_ip: true
+        room:
+          auto_create: false
+        keys:
+          ${LIVEKIT_API_KEY:?set LIVEKIT_API_KEY}: ${LIVEKIT_API_SECRET:?set LIVEKIT_API_SECRET}
+        webhook:
+          api_key: ${LIVEKIT_API_KEY}
+          urls:
+            - http://app:3000/api/v1/webhooks/livekit
+    ports:
+      - "7881:7881"
+      - "7882:7882/udp"
+    expose:
+      - "7880"
+
+  # The web app, built from the frontend repository next to this one.
+  # NEXT_PUBLIC_ values are fixed when the image is built.
+  web:
+    build:
+      context: ${FRONTEND_DIR:-../frontend}
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_APP_URL: https://${APP_DOMAIN}
+        NEXT_PUBLIC_WS_BASE_URL: wss://${API_DOMAIN}
+        NEXT_PUBLIC_SMS_ENABLED: "false"
+    image: divish-web:latest
+    restart: always
+    environment:
+      API_BASE_URL: http://app:3000
+      NEXT_PUBLIC_APP_URL: https://${APP_DOMAIN}
+      NEXT_PUBLIC_WS_BASE_URL: wss://${API_DOMAIN}
+      NEXT_PUBLIC_SMS_ENABLED: "false"
+      CSP_CONNECT_ORIGINS: ${S3_PUBLIC_ENDPOINT:?set S3_PUBLIC_ENDPOINT} wss://${LIVEKIT_DOMAIN} https://${LIVEKIT_DOMAIN}
+      SESSION_COOKIE_SECURE: "true"
+    expose:
+      - "3001"
+    depends_on:
+      - app
+
+  # HTTPS for the three addresses; certificates come from Let's Encrypt.
+  caddy:
+    image: caddy:2.10-alpine
+    restart: always
+    environment:
+      APP_DOMAIN: ${APP_DOMAIN}
+      API_DOMAIN: ${API_DOMAIN}
+      LIVEKIT_DOMAIN: ${LIVEKIT_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+      - app
+      - livekit
+
+volumes:
+  postgres_data:
+  redis_data:
+  caddy_data:
+  caddy_config:

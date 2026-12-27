@@ -1,0 +1,19 @@
+# HTTPS in front of the web app, the API and LiveKit (docker-compose.prod.yml).
+# The three names come from .env.production; their DNS records must point at
+# this server before the first start, so Let's Encrypt can issue certificates.
+
+{$APP_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:3001
+}
+
+{$API_DOMAIN} {
+	encode zstd gzip
+	# Prometheus scrapes /metrics inside the server's network, not through here.
+	respond /metrics 404
+	reverse_proxy app:3000
+}
+
+{$LIVEKIT_DOMAIN} {
+	reverse_proxy livekit:7880
+}
